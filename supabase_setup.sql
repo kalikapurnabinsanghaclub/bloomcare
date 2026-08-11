@@ -46,3 +46,17 @@ CREATE TABLE IF NOT EXISTS public.meal_logs (
 ALTER TABLE public.meal_logs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Users can view own meal logs" ON public.meal_logs FOR SELECT USING (auth.uid() = user_id);
 CREATE POLICY "Users can update own meal logs" ON public.meal_logs FOR ALL USING (auth.uid() = user_id);
+
+-- 4. Create MEDICAL_INFO table for syncing medicines, doctor info, and conditions
+CREATE TABLE IF NOT EXISTS public.medical_info (
+  user_id uuid REFERENCES auth.users NOT NULL PRIMARY KEY,
+  medical_conditions text,
+  doctor_info text,
+  medicines text,
+  updated_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+ALTER TABLE public.medical_info ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Users can view own medical info" ON public.medical_info FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY "Users can insert own medical info" ON public.medical_info FOR INSERT WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Users can update own medical info" ON public.medical_info FOR UPDATE USING (auth.uid() = user_id);
+

@@ -395,6 +395,12 @@ body { top: 0 !important; position: static !important; }
   <div class="card" id="pres" style="display:none">
     <div class="ct">📅 Cycle Calendar</div>
     <div class="today-pill" id="pto"></div>
+    <!-- Month Navigation Controls -->
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; padding:0 4px;">
+      <button class="btn sm xs" onclick="prevMonth()" style="width:auto; margin:0; padding:6px 12px; background:linear-gradient(135deg,var(--rose),var(--mauve)); font-weight:bold;">◀ Prev</button>
+      <span id="calMonthLabel" style="font-weight:bold; font-size:13.5px; color:var(--plum);"></span>
+      <button class="btn sm xs" onclick="nextMonth()" style="width:auto; margin:0; padding:6px 12px; background:linear-gradient(135deg,var(--rose),var(--mauve)); font-weight:bold;">Next ▶</button>
+    </div>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:3px">
       <div class="dlbl">S</div><div class="dlbl">M</div><div class="dlbl">T</div><div class="dlbl">W</div><div class="dlbl">T</div><div class="dlbl">F</div><div class="dlbl">S</div>
     </div>
@@ -985,11 +991,113 @@ async function doUpdatePassword() {
 // Sync from Supabase on load
 async function syncFromSupabase() {
   if (!sessionUser) return;
+  
+  // 1. Load Profile
   const { data: p } = await supabaseClient.from('profiles').select('*').eq('id', sessionUser.id).single();
   if (p) {
     const localP = {name: p.name, age: p.age, weight: p.weight, height: p.height, blood: p.blood_group, pregnant: p.pregnant_status, weeks: p.pregnant_weeks};
     localStorage.setItem('bc_prof', JSON.stringify(localP));
     prof = localP;
+  }
+  
+  // 2. Load Medical Info
+  const { data: mInfo } = await supabaseClient.from('medical_info').select('*').eq('user_id', sessionUser.id).single();
+  if (mInfo) {
+    if (mInfo.medical_conditions) {
+      localStorage.setItem('bc_cond', mInfo.medical_conditions);
+      const conds = JSON.parse(mInfo.medical_conditions);
+      document.querySelectorAll('.chip').forEach(c => {
+        if (conds.includes(c.textContent.trim())) c.classList.add('on');
+        else c.classList.remove('on');
+      });
+      const customChip = conds.find(cond => {
+        const standardChips = Array.from(document.querySelectorAll('.chip')).map(c => c.textContent.trim());
+        return !standardChips.includes(cond);
+      });
+      if (customChip) N('ocond').value = customChip;
+    }
+    if (mInfo.doctor_info) {
+      localStorage.setItem('bc_doc', mInfo.doctor_info);
+      const doc = JSON.parse(mInfo.doctor_info);
+      if (doc) {
+        N('dn').value = doc.name || '';
+        N('ds').value = doc.spec || '';
+        N('dp').value = doc.place || '';
+        N('dph').value = doc.phone || '';
+      }
+    }
+    if (mInfo.medicines) {
+      localStorage.setItem('bc_meds', mInfo.medicines);
+      meds = JSON.parse(mInfo.medicines);
+    }
+  } else {
+    // If medical info does not exist in Supabase but we have it in localStorage, sync it up!
+    const localCond = localStorage.getItem('bc_cond');
+    const localDoc = localStorage.getItem('bc_doc');
+    const localMeds = localStorage.getItem('bc_meds');
+    if (localCond || localDoc || localMeds) {
+      await syncMedicalInfoToSupabase();
+    }
+  }
+}
+
+// Sync Medical Info to Supabase
+async function syncMedicalInfoToSupabase() {
+  if (!sessionUser) return;
+  const conds = JSON.parse(localStorage.getItem('bc_cond') || '[]');
+  const doc = JSON.parse(localStorage.getItem('bc_doc') || 'null');
+  const medicines = JSON.parse(localStorage.getItem('bc_meds') || '[]');
+  
+  const { error } = await supabaseClient.from('medical_info').upsert({
+    user_id: sessionUser.id,
+    medical_conditions: JSON.stringify(conds),
+    doctor_info: JSON.stringify(doc),
+    medicines: JSON.stringify(medicines),
+    updated_at: new Date().toISOString()
+  });
+  if (error) {
+    console.error('Supabase medical info sync error:', error);
+  }
+}
+
+// Load today's water/meals data from Supabase (Data Hydration)
+async function loadTodayData() {
+  if (!sessionUser) return;
+  const td = new Date().toISOString().split('T')[0];
+  
+  // Hydrate Water
+  try {
+    const { data: wData } = await supabaseClient.from('water_logs').select('*').eq('user_id', sessionUser.id).eq('date', td).single();
+    if (wData) {
+      wMl = wData.current_ml;
+      wGoal = wData.goal_ml;
+      localStorage.setItem('bc_wg', wGoal);
+    } else {
+      wMl = 0;
+      wGoal = +localStorage.getItem('bc_wg') || 2000;
+    }
+  } catch (err) {
+    console.error("Error hydrating water logs:", err);
+  }
+  
+  // Hydrate Meals
+  try {
+    Object.keys(MEALS).forEach(k => MEALS[k].items = []);
+    const { data: mData } = await supabaseClient.from('meal_logs').select('*').eq('user_id', sessionUser.id).eq('date', td);
+    if (mData) {
+      mData.forEach(log => {
+        const mealKey = Object.keys(MEALS).find(k => MEALS[k].name === log.meal_type);
+        if (mealKey) {
+          try {
+            MEALS[mealKey].items = typeof log.items === 'string' ? JSON.parse(log.items) : (log.items || []);
+          } catch (e) {
+            console.error("Error parsing meal items:", e);
+          }
+        }
+      });
+    }
+  } catch (err) {
+    console.error("Error hydrating meal logs:", err);
   }
 }
 
@@ -1025,14 +1133,12 @@ async function syncDataToSupabase() {
   }, { onConflict: 'user_id,date' });
 
   for (const key of Object.keys(MEALS)) {
-    if(MEALS[key].items.length > 0) {
-      await supabaseClient.from('meal_logs').upsert({
-        user_id: sessionUser.id,
-        date: td,
-        meal_type: MEALS[key].name,
-        items: MEALS[key].items
-      }, { onConflict: 'user_id,date,meal_type' });
-    }
+    await supabaseClient.from('meal_logs').upsert({
+      user_id: sessionUser.id,
+      date: td,
+      meal_type: MEALS[key].name,
+      items: JSON.stringify(MEALS[key].items)
+    }, { onConflict: 'user_id,date,meal_type' });
   }
 }
 // Sync every 10 seconds
@@ -1046,6 +1152,7 @@ let meds=JSON.parse(localStorage.getItem('bc_meds')||'[]');
 let wGoal=+localStorage.getItem('bc_wg')||2000;
 let wMl=0;
 let selFoodName=null;
+let calendarViewDate=null;
 const MEALS={
   breakfast:{items:[],icon:'☀️',name:'Breakfast',time:'7–9 AM'},
   intermediate:{items:[],icon:'🌿',name:'Mid-Morning Snack',time:'10:30–11:30 AM'},
@@ -1076,6 +1183,7 @@ window.onload=async ()=>{
     if (sessionUser && event !== 'PASSWORD_RECOVERY' && N('update-pw-view').style.display !== 'block') {
       N('auth-state').style.display='none';
       await syncFromSupabase();
+      await loadTodayData();
       
       if (prof) {
         // Logged in & profile exists -> App
@@ -1083,6 +1191,7 @@ window.onload=async ()=>{
         N('p-overlay').style.display='none';
         N('app').style.display='block';
         renderProf();renderMeds();renderMeals();updTimings();
+        renderGlasses();updWater();
       } else {
         // Logged in but no profile -> Setup Profile
         N('prof-state').style.display='block';
@@ -1197,6 +1306,7 @@ function saveCond(){
   localStorage.setItem('bc_cond',JSON.stringify(conds));
   N('condsaved').innerHTML=`<div class="rb safe mt"><b>✅ Saved!</b>${conds.length?conds.join(' · '):'No conditions selected.'}</div>`;
   notify('✅ Conditions saved!');
+  syncMedicalInfoToSupabase();
 }
 function saveDoc(){
   const doc={name:N('dn').value.trim(),spec:N('ds').value.trim(),place:N('dp').value.trim(),phone:N('dph').value.trim()};
@@ -1204,6 +1314,7 @@ function saveDoc(){
   localStorage.setItem('bc_doc',JSON.stringify(doc));
   N('docsaved').innerHTML=`<div class="rb safe mt"><b>✅ Dr. ${doc.name} saved!</b>${doc.spec?doc.spec+' · ':''}${doc.place}<br>📞 ${doc.phone||'No phone added'}</div>`;
   notify('👨‍⚕️ Doctor info saved!');
+  syncMedicalInfoToSupabase();
 }
 function handleRx(e){
   const file=e.target.files[0];if(!file)return;
@@ -1224,36 +1335,71 @@ function handleRx(e){
 function calcPeriod(){
   const lp=N('lp').value,cl=+N('cl').value||28,pd=+N('pdur').value||5;
   if(!lp){notify('⚠️ Enter last period date');return;}
-  const start=new Date(lp),today=new Date();today.setHours(0,0,0,0);
-  const grid=N('cycgrid');grid.innerHTML='';
-  const ms=new Date(start.getFullYear(),start.getMonth(),1);
-  for(let i=0;i<ms.getDay();i++){const d=document.createElement('div');d.className='dc norm';grid.appendChild(d);}
-  const dim=new Date(start.getFullYear(),start.getMonth()+1,0).getDate();
-  const ov=cl-14;
-  for(let day=1;day<=dim;day++){
-    const cd=new Date(start.getFullYear(),start.getMonth(),day);
-    const diff=Math.round((cd-start)/86400000);
-    const c=document.createElement('div');c.className='dc';c.textContent=day;
-    if(diff>=0&&diff<pd)c.classList.add('period');
-    else if(diff===ov)c.classList.add('ovul');
-    else if(diff>=ov-5&&diff<=ov+1)c.classList.add('fertile');
-    else if(diff>=0&&diff<cl)c.classList.add('safe');
-    else c.classList.add('norm');
-    if(cd.toDateString()===today.toDateString()){c.style.outline='2.5px solid var(--plum)';c.style.outlineOffset='2px';}
-    grid.appendChild(c);
-  }
+  const start=new Date(lp);
+  calendarViewDate = new Date(start.getFullYear(), start.getMonth(), 1);
+  drawCalendar();
+  
+  const today=new Date();today.setHours(0,0,0,0);
   const done=Math.floor((today-start)/86400000/cl);
   const nxt=adDays(start,(done+1)*cl);
   const du=Math.round((nxt-today)/86400000);
-  const dt=Math.round((today-start)/86400000)%cl;
+  const dt=((Math.round((today-start)/86400000)%cl)+cl)%cl;
   let st='';
   if(dt>=0&&dt<pd)st='🩸 You are on your period today';
-  else if(dt===ov)st='🟣 Today is your ovulation day!';
-  else if(dt>=ov-5&&dt<=ov+1)st='🟠 You are in your fertile window';
+  else if(dt===(cl-14))st='🟣 Today is your ovulation day!';
+  else if(dt>=(cl-14-5)&&dt<=(cl-14+1))st='🟠 You are in your fertile window';
   else st='🟢 Regular day in your cycle';
   N('pto').textContent=st;
-  N('pnxt').innerHTML=`<b>📅 Next Period: ${fmtD(nxt)}</b>In ${du} days · Ovulation around Day ${ov} (${fmtD(adDays(start,ov))})`;
+  N('pnxt').innerHTML=`<b>📅 Next Period: ${fmtD(nxt)}</b>In ${du} days · Ovulation around Day ${cl-14} (${fmtD(adDays(start,cl-14))})`;
   N('pres').style.display='block';N('pres').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function drawCalendar() {
+  const lp=N('lp').value,cl=+N('cl').value||28,pd=+N('pdur').value||5;
+  if(!lp || !calendarViewDate) return;
+  const start=new Date(lp),today=new Date();today.setHours(0,0,0,0);
+  const grid=N('cycgrid');grid.innerHTML='';
+  
+  // Set month label
+  const monthName = calendarViewDate.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  N('calMonthLabel').textContent = monthName;
+  
+  // Offset empty days for start of month
+  for(let i=0;i<calendarViewDate.getDay();i++){const d=document.createElement('div');d.className='dc norm';grid.appendChild(d);}
+  
+  const year = calendarViewDate.getFullYear();
+  const month = calendarViewDate.getMonth();
+  const dim=new Date(year, month + 1, 0).getDate();
+  const ov=cl-14;
+  
+  for(let day=1;day<=dim;day++){
+    const cd=new Date(year, month, day);
+    const diff=Math.round((cd-start)/86400000);
+    const c=document.createElement('div');c.className='dc';c.textContent=day;
+    
+    // Cycle projection math
+    const cycleDay = ((diff % cl) + cl) % cl;
+    
+    if(cycleDay>=0&&cycleDay<pd)c.classList.add('period');
+    else if(cycleDay===ov)c.classList.add('ovul');
+    else if(cycleDay>=ov-5&&cycleDay<=ov+1)c.classList.add('fertile');
+    else c.classList.add('safe');
+    
+    if(cd.toDateString()===today.toDateString()){c.style.outline='2.5px solid var(--plum)';c.style.outlineOffset='2px';}
+    grid.appendChild(c);
+  }
+}
+
+function prevMonth(){
+  if(!calendarViewDate) return;
+  calendarViewDate.setMonth(calendarViewDate.getMonth() - 1);
+  drawCalendar();
+}
+
+function nextMonth(){
+  if(!calendarViewDate) return;
+  calendarViewDate.setMonth(calendarViewDate.getMonth() + 1);
+  drawCalendar();
 }
 
 // ════════════════════════════════════════
@@ -1354,6 +1500,7 @@ function addMed(){
   meds.push(med);localStorage.setItem('bc_meds',JSON.stringify(meds));
   N('mn').value='';N('mdoc').value='';N('mplace').value='';N('mnote').value='';
   renderMeds();notify(`💊 ${name} added!`);
+  syncMedicalInfoToSupabase();
   // Schedule notifications
   times.forEach(t=>{
     const[h,m]=t.time.split(':').map(Number);
@@ -1363,7 +1510,7 @@ function addMed(){
   });
   if('Notification' in window)Notification.requestPermission();
 }
-function delMed(id){meds=meds.filter(m=>m.id!==id);localStorage.setItem('bc_meds',JSON.stringify(meds));renderMeds();notify('🗑️ Removed');}
+function delMed(id){meds=meds.filter(m=>m.id!==id);localStorage.setItem('bc_meds',JSON.stringify(meds));renderMeds();notify('🗑️ Removed'); syncMedicalInfoToSupabase();}
 function renderMeds(){
   N('mcount').textContent=meds.length;
   if(!meds.length){N('mlist').innerHTML='<p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p>';return;}
