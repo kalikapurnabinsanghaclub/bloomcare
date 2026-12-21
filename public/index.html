@@ -1016,7 +1016,10 @@ async function doGoogleLogin() {
   try {
     showAuthError('', 'login');
     if(!supabaseClient) { alert('Application failed to load properly. Please disable your adblocker or check your internet connection.'); return; }
-    const { error } = await supabaseClient.auth.signInWithOAuth({ provider: 'google' });
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin }
+    });
     if (error) showAuthError('❌ ' + error.message, 'login');
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'login');
