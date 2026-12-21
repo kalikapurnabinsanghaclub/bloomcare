@@ -618,10 +618,13 @@ body { top: 0 !important; position: static !important; }
       <div class="dp-chat" id="dp-chat"></div>
       <div class="ai-load" id="dp-load"><span class="spin"></span><span id="dp-load-txt">Generating your diet plan...</span></div>
       <div class="dp-fup" id="dp-fup-row" style="display:none">
-        <input type="text" id="dp-followup" placeholder="Ask a follow-up question..." onkeydown="if(event.key==='Enter')sendDietFollowup()" />
+        <input type="text" id="dp-followup" placeholder="Ask a follow-up or customize a meal..." onkeydown="if(event.key==='Enter')sendDietFollowup()" />
         <button type="button" class="btn sm" onclick="sendDietFollowup()">Send</button>
       </div>
-      <button type="button" class="btn sec xs mt" onclick="resetDietPlanner()">🔄 Start Over</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="btn sec xs" onclick="customizeDietPlan()">✏️ Customize Plan</button>
+        <button type="button" class="btn sec xs" onclick="resetDietPlanner()">🔄 Start Over</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2157,8 +2160,16 @@ const DIET_I18N = {
     reasonLbl: '৩. আপনি কেন এই সিদ্ধান্ত নিচ্ছেন?',
     reasonPh: 'যেমন: সুস্থ থাকা, এনার্জি বাড়ানো, PCOS নিয়ন্ত্রণ...',
     monthsLbl: '৪. কত মাসের জন্য প্ল্যান চান? (সর্বনিম্ন ২ মাস)',
+    dietTypeLbl: '৫. খাবারের ধরন (কাস্টমাইজ করুন)',
+    dietTypes: [
+      { v: 'nonveg', l: 'আমিষ (মাছ, ডিম, চিকেন সহ)' },
+      { v: 'egg', l: 'ডিমসহ নিরামিষ (Eggetarian)' },
+      { v: 'veg', l: 'সম্পূর্ণ নিরামিষ (Pure Veg)' }
+    ],
+    prefLbl: '৬. পছন্দ/অপছন্দ (ঐচ্ছিক — যেমন: দুধ নয়, রাতে রুটি)',
+    prefPh: 'যেমন: ডিম নয় পনির, রাতে ভাত নয় রুটি...',
     submitBtn: '✨ আমার ডায়েট প্ল্যান তৈরি করুন',
-    fupPh: 'ফলো-আপ প্রশ্ন লিখুন...',
+    fupPh: 'খাবার বদলাতে বা প্রশ্ন করতে লিখুন...',
     loading: 'আপনার বাজেট অনুযায়ী ডায়েট প্ল্যান তৈরি হচ্ছে...',
     errBudget: 'অনুগ্রহ করে আপনার দৈনিক বাজেট (₹) লিখুন।',
     errReason: 'অনুগ্রহ করে আপনার কারণটি লিখুন।',
@@ -2178,8 +2189,16 @@ const DIET_I18N = {
     reasonLbl: '3. Why are you taking this decision?',
     reasonPh: 'e.g. Better energy, PCOS balance, healthy routine...',
     monthsLbl: '4. Duration in months (minimum 2 months)',
+    dietTypeLbl: '5. Diet preference (customize)',
+    dietTypes: [
+      { v: 'nonveg', l: 'Non-Veg (Fish, Egg, Chicken)' },
+      { v: 'egg', l: 'Eggetarian (Veg + Egg)' },
+      { v: 'veg', l: 'Pure Vegetarian' }
+    ],
+    prefLbl: '6. Custom likes / dislikes / allergies (optional)',
+    prefPh: 'e.g. No milk, prefer roti at dinner, love soya...',
     submitBtn: '✨ Generate My Diet Plan',
-    fupPh: 'Ask a follow-up question...',
+    fupPh: 'Ask a follow-up or swap any meal...',
     loading: 'Creating your personalized budget diet plan...',
     errBudget: 'Please enter your daily budget in ₹.',
     errReason: 'Please share why you are taking this decision.',
@@ -2199,8 +2218,16 @@ const DIET_I18N = {
     reasonLbl: '3. Aap yeh decision kyun le rahi hain?',
     reasonPh: 'jaise: Energy badhana, PCOS control, healthy lifestyle...',
     monthsLbl: '4. Kitne mahine ka plan chahiye? (minimum 2 months)',
+    dietTypeLbl: '5. Khane ki pasand (customize karein)',
+    dietTypes: [
+      { v: 'nonveg', l: 'Non-Veg (Fish, Egg, Chicken)' },
+      { v: 'egg', l: 'Eggetarian (Veg + Egg)' },
+      { v: 'veg', l: 'Pure Vegetarian' }
+    ],
+    prefLbl: '6. Custom pasand / allergy (optional)',
+    prefPh: 'jaise: Doodh nahi, raat ko roti chahiye...',
     submitBtn: '✨ Mera Diet Plan Banao',
-    fupPh: 'Koi follow-up sawal poochein...',
+    fupPh: 'Koi meal badalna ho ya sawal poochein...',
     loading: 'Aapke budget ke hisaab se diet plan ban raha hai...',
     errBudget: 'Kripya apna daily budget (₹) enter karein.',
     errReason: 'Kripya apna reason likhein.',
@@ -2208,7 +2235,7 @@ const DIET_I18N = {
   }
 };
 
-let dpState = { lang: null, goal: 'healthy_pcos', budget: '', reason: '', months: 2, messages: [] };
+let dpState = { lang: null, goal: 'healthy_pcos', budget: '', reason: '', months: 2, dietType: 'nonveg', customPrefs: '', messages: [] };
 
 function selectDietLang(lang) {
   dpState.lang = lang;
@@ -2235,6 +2262,12 @@ function renderDietForm() {
     <input type="text" id="dp-reason" placeholder="${escapeHtml(t.reasonPh)}" value="${escapeHtml(dpState.reason)}" />
     <label>${escapeHtml(t.monthsLbl)}</label>
     <input type="number" id="dp-months" min="2" value="${Number(dpState.months) >= 2 ? Number(dpState.months) : 2}" />
+    <label>${escapeHtml(t.dietTypeLbl)}</label>
+    <select id="dp-diet-type">
+      ${t.dietTypes.map(d => `<option value="${escapeHtml(d.v)}" ${dpState.dietType===d.v?'selected':''}>${escapeHtml(d.l)}</option>`).join('')}
+    </select>
+    <label>${escapeHtml(t.prefLbl)}</label>
+    <input type="text" id="dp-prefs" placeholder="${escapeHtml(t.prefPh)}" value="${escapeHtml(dpState.customPrefs)}" />
     <button type="button" class="btn mt" onclick="submitDietPlan()">${escapeHtml(t.submitBtn)}</button>
   `;
   onDietGoalChange();
@@ -2292,6 +2325,8 @@ async function callDietChatApi() {
         budget: dpState.budget,
         reason: dpState.reason,
         months: dpState.months,
+        dietType: dpState.dietType,
+        customPrefs: dpState.customPrefs,
         messages: dpState.messages
       })
     });
@@ -2325,8 +2360,10 @@ async function submitDietPlan() {
   dpState.budget = budgetVal;
   dpState.reason = reasonVal;
   dpState.months = monthsVal;
+  dpState.dietType = N('dp-diet-type') ? N('dp-diet-type').value : 'nonveg';
+  dpState.customPrefs = N('dp-prefs') ? N('dp-prefs').value.trim() : '';
   dpState.messages = [
-    { role: 'user', content: `Goal: ${dpState.goal} | Daily Budget: ₹${dpState.budget} | Duration: ${dpState.months} months | Reason: ${dpState.reason}` }
+    { role: 'user', content: `Goal: ${dpState.goal} | Budget: ₹${dpState.budget}/day | Duration: ${dpState.months} months | Diet: ${dpState.dietType}${dpState.customPrefs ? ' | Preferences: ' + dpState.customPrefs : ''} | Reason: ${dpState.reason}` }
   ];
 
   N('dp-form').style.display = 'none';
@@ -2346,8 +2383,16 @@ async function sendDietFollowup() {
   await callDietChatApi();
 }
 
+function customizeDietPlan() {
+  N('dp-chat-wrap').style.display = 'none';
+  renderDietForm();
+}
+
 function resetDietPlanner() {
   dpState.messages = [];
+  dpState.budget = '';
+  dpState.reason = '';
+  dpState.customPrefs = '';
   N('dp-chat-wrap').style.display = 'none';
   renderDietForm();
 }
