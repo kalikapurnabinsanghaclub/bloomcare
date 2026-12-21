@@ -228,13 +228,30 @@ body { top: 0 !important; position: static !important; }
       <p style="font-size:13px; margin-top:15px">Already have an account? <a href="#" onclick="toggleAuthView('login')" style="color:var(--rose);text-decoration:none;font-weight:600">Log In</a></p>
     </div>
 
+    <!-- SIGNUP OTP VERIFICATION VIEW -->
+    <div id="signup-otp-view" style="display:none">
+      <p>Enter the 6-digit OTP sent to <strong id="signup-otp-email-lbl"></strong></p>
+      <div id="auth-error-signup-otp" style="color:#d32f2f;font-size:13px;margin-bottom:10px;font-weight:600;display:none;"></div>
+      <label>Verification OTP Code *</label>
+      <input type="text" id="signup-otp-code" placeholder="123456" maxlength="8" inputmode="numeric" />
+      <button class="btn" onclick="doVerifySignupOtp()" style="margin-top:10px">Verify OTP &amp; Continue</button>
+      <p style="font-size:12.5px; margin-top:12px">Didn't get the code? <a href="#" onclick="doResendSignupOtp()" style="color:var(--rose);text-decoration:none;font-weight:600">Resend OTP</a></p>
+      <p style="font-size:12.5px; margin-top:8px"><a href="#" onclick="toggleAuthView('login')" style="color:var(--muted);text-decoration:none;">← Back to Log In</a></p>
+    </div>
+
     <!-- RESET PASSWORD VIEW -->
     <div id="reset-view" style="display:none">
-      <p>Reset your password</p>
+      <p>Reset your password via Email OTP</p>
       <div id="auth-error-reset" style="color:#d32f2f;font-size:13px;margin-bottom:10px;font-weight:600;display:none;"></div>
       <label>Email *</label>
       <input type="email" id="reset-email" placeholder="you@example.com" />
-      <button class="btn" onclick="doResetPassword()" style="margin-top:10px">Send Reset Link</button>
+      <button class="btn" onclick="doResetPassword()" style="margin-top:10px">Send Reset OTP / Link</button>
+
+      <div id="reset-otp-box" style="display:none; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+        <label>Enter 6-Digit Reset OTP *</label>
+        <input type="text" id="reset-otp-code" placeholder="123456" maxlength="8" inputmode="numeric" />
+        <button class="btn mint" onclick="doVerifyResetOtp()">Verify OTP &amp; Set Password</button>
+      </div>
 
       <p style="font-size:13px; margin-top:15px">Remembered your password? <a href="#" onclick="toggleAuthView('login')" style="color:var(--rose);text-decoration:none;font-weight:600">Log In</a></p>
     </div>
@@ -877,10 +894,12 @@ try {
 }
 
 let sessionUser = null;
+let pendingSignupEmail = '';
+let pendingResetEmail = '';
 
 // Auth Functions
 function toggleAuthView(view) {
-  const views = ['login-view', 'signup-view', 'reset-view', 'update-pw-view'];
+  const views = ['login-view', 'signup-view', 'signup-otp-view', 'reset-view', 'update-pw-view'];
   views.forEach(v => {
     const el = N(v);
     if(el) el.style.display = 'none';
@@ -892,6 +911,9 @@ function toggleAuthView(view) {
   } else if (view === 'signup') {
     N('signup-view').style.display = 'block';
     N('auth-title').textContent = 'Create Account';
+  } else if (view === 'signup-otp') {
+    N('signup-otp-view').style.display = 'block';
+    N('auth-title').textContent = 'Verify Email OTP';
   } else if (view === 'reset') {
     N('reset-view').style.display = 'block';
     N('auth-title').textContent = 'Forgot Password';
@@ -938,13 +960,51 @@ async function doSignup() {
     if (data?.session) {
       alert("Account created and logged in successfully!");
     } else {
-      showAuthError('✅ Account created! Check your email to confirm, then log in.', 'signup');
-      alert("Signup successful! IMPORTANT: You must check your email inbox and click the confirmation link before you can log in.");
-      toggleAuthView('login');
+      pendingSignupEmail = email;
+      if (N('signup-otp-email-lbl')) N('signup-otp-email-lbl').textContent = email;
+      if (N('signup-otp-code')) N('signup-otp-code').value = '';
+      showAuthError('', 'signup-otp');
+      toggleAuthView('signup-otp');
+      notify('📧 OTP sent to ' + email);
     }
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'signup');
     alert('Signup Failed: ' + (e.message || String(e)));
+  }
+}
+
+async function doVerifySignupOtp() {
+  try {
+    showAuthError('', 'signup-otp');
+    if(!supabaseClient) { alert('Application failed to load properly.'); return; }
+    const token = (N('signup-otp-code')?.value || '').trim();
+    if (!token) { showAuthError('⚠️ Enter the OTP code from your email', 'signup-otp'); return; }
+    const { data, error } = await supabaseClient.auth.verifyOtp({
+      email: pendingSignupEmail,
+      token,
+      type: 'signup'
+    });
+    if (error) throw error;
+    if (data?.session) {
+      notify('✅ Email verified!');
+    }
+  } catch(e) {
+    showAuthError('❌ ' + (e.message || String(e)), 'signup-otp');
+  }
+}
+
+async function doResendSignupOtp() {
+  try {
+    showAuthError('', 'signup-otp');
+    if (!pendingSignupEmail) return;
+    const { error } = await supabaseClient.auth.resend({
+      type: 'signup',
+      email: pendingSignupEmail
+    });
+    if (error) throw error;
+    notify('📧 Verification OTP resent to ' + pendingSignupEmail);
+  } catch(e) {
+    showAuthError('❌ ' + (e.message || String(e)), 'signup-otp');
   }
 }
 
@@ -969,12 +1029,34 @@ async function doResetPassword() {
       redirectTo: window.location.origin,
     });
     if (error) throw error;
-    showAuthError('✅ Password reset email sent! Check your inbox.', 'reset');
-    N('auth-error-reset').style.color = '#2e7d32'; // Green success color
-    alert("Reset link sent! Please check your email.");
+    pendingResetEmail = email;
+    if (N('reset-otp-box')) N('reset-otp-box').style.display = 'block';
+    if (N('reset-otp-code')) N('reset-otp-code').value = '';
+    showAuthError('✅ Reset OTP / link sent! Enter the OTP below or click the email link.', 'reset');
+    N('auth-error-reset').style.color = '#2e7d32';
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'reset');
     N('auth-error-reset').style.color = '#d32f2f';
+  }
+}
+
+async function doVerifyResetOtp() {
+  try {
+    showAuthError('', 'reset');
+    N('auth-error-reset').style.color = '#d32f2f';
+    const email = pendingResetEmail || N('reset-email').value.trim();
+    const token = (N('reset-otp-code')?.value || '').trim();
+    if (!email || !token) { showAuthError('⚠️ Enter your email and OTP code', 'reset'); return; }
+    const { error } = await supabaseClient.auth.verifyOtp({
+      email,
+      token,
+      type: 'recovery'
+    });
+    if (error) throw error;
+    toggleAuthView('update-pw');
+    notify('🔐 OTP verified! Enter your new password.');
+  } catch(e) {
+    showAuthError('❌ ' + (e.message || String(e)), 'reset');
   }
 }
 
@@ -982,15 +1064,20 @@ async function doUpdatePassword() {
   try {
     showAuthError('', 'updatepw');
     const newPassword = N('new-password').value;
-    if (!newPassword) { showAuthError('⚠️ Enter a new password', 'updatepw'); return; }
+    if (!newPassword || newPassword.length < 6) { showAuthError('⚠️ Password must be at least 6 characters', 'updatepw'); return; }
     const { error } = await supabaseClient.auth.updateUser({ password: newPassword });
     if (error) throw error;
     alert("Password updated successfully!");
     N('auth-title').textContent = 'Welcome to BloomCare';
     N('update-pw-view').style.display = 'none';
-    // Let the main auth state listener handle showing the app
-    N('app').style.display = 'block';
-    N('p-overlay').style.display = 'none';
+    N('auth-state').style.display = 'none';
+    if (prof) {
+      N('app').style.display = 'block';
+      N('p-overlay').style.display = 'none';
+    } else {
+      N('prof-state').style.display = 'block';
+      N('p-overlay').style.display = 'flex';
+    }
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'updatepw');
   }
