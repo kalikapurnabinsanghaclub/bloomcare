@@ -18,16 +18,42 @@ interface ChatMessage {
   text?: string;
 }
 
+interface MealItem {
+  slot: string;
+  time: string;
+  items: string;
+  cost: number;
+  cal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+}
+
+interface DayPlan {
+  day: string;
+  meals: MealItem[];
+}
+
+interface WeeklyPlan {
+  days: DayPlan[];
+  weeklyTarget: {
+    cal: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber: number;
+  };
+  removedSlots: string[];
+  budgetPerDay: number;
+  months: number;
+}
+
 interface DietChatRequest {
   language?: string;
   profile?: UserProfile;
-  goal?: string;
-  budget?: number | string;
-  reason?: string;
-  months?: number | string;
-  dietType?: string;
-  customPrefs?: string;
   messages?: ChatMessage[];
+  currentPlan?: WeeklyPlan | null;
 }
 
 function normalizeLanguage(lang: unknown): Language {
@@ -46,296 +72,220 @@ function computeBmi(profile?: UserProfile): number | null {
   return Math.round((w / (hm * hm)) * 10) / 10;
 }
 
-function isWeightLossGoal(goal: unknown, messages?: ChatMessage[]): boolean {
-  const g = typeof goal === 'string' ? goal.trim().toLowerCase() : '';
-  if (g === 'lose' || /lose|weight.?loss|fat.?loss|slim|reduce/i.test(g)) {
-    return true;
-  }
-  const lastUserMsg = Array.isArray(messages)
-    ? [...messages]
-        .reverse()
-        .find((m) => (m?.role ?? 'user') === 'user')
-    : undefined;
-  const text = (lastUserMsg?.content ?? lastUserMsg?.text ?? '').toLowerCase();
-  return /\b(crash diet|starve|fast weight loss|lose weight fast|skip meals)\b/.test(text);
+function extractContextFromChat(messages: ChatMessage[], currentPlan?: WeeklyPlan | null) {
+  const allUserText = messages
+    .filter((m) => (m?.role ?? 'user') === 'user')
+    .map((m) => String(m?.content ?? m?.text ?? ''))
+    .join(' \n ');
+  const lower = allUserText.toLowerCase();
+
+  let goal: 'lose' | 'gain' | 'healthy' = 'healthy';
+  if (/\b(lose|loss|slim|fat|reduce|কমা|কমাবো|kam karna|patla)\b/i.test(allUserText)) goal = 'lose';
+  else if (/\b(gain|increase|বাড়া|বাড়াবো|badhana|mota)\b/i.test(allUserText)) goal = 'gain';
+
+  let dietType: 'veg' | 'egg' | 'nonveg' = 'nonveg';
+  if (/\b(pure veg|vegetarian|veg only|নিরামিষ|shakahari)\b/i.test(allUserText)) dietType = 'veg';
+  else if (/\b(egg|eggetarian|ডিম)\b/i.test(allUserText) && !/\b(fish|chicken|meat|মাছ|মাংস)\b/i.test(allUserText)) dietType = 'egg';
+
+  const budgetMatch = allUserText.match(/(?:₹|rs\.?|rupees?|টাকা|budget)\s*(\d{2,4})|(\d{2,4})\s*(?:₹|rs\.?|rupees?|টাকা|\/day|per day)/i);
+  const parsedBudget = budgetMatch ? Number(budgetMatch[1] || budgetMatch[2]) : NaN;
+  const budget = Number.isFinite(parsedBudget) && parsedBudget >= 30
+    ? parsedBudget
+    : currentPlan?.budgetPerDay || 120;
+
+  const monthMatch = allUserText.match(/(\d{1,2})\s*(?:month|months|মাস|mahine)/i);
+  const parsedMonths = monthMatch ? Number(monthMatch[1]) : NaN;
+  const months = Number.isFinite(parsedMonths) ? Math.max(2, parsedMonths) : currentPlan?.months || 2;
+
+  const removedSlots = new Set<string>(currentPlan?.removedSlots || []);
+  const lastMsg = (messages.filter((m) => (m?.role ?? 'user') === 'user').pop()?.content ?? '').toLowerCase();
+
+  const checkRemove = (pattern: RegExp, slot: string) => {
+    if (pattern.test(lower)) removedSlots.add(slot);
+  };
+  checkRemove(/(?:no|not|skip|remove|don't|dont|বাদ|না|nahi|mat)\b[^.\n]{0,25}\b(breakfast|সকালের নাশতা|nashta)/i, 'Breakfast');
+  checkRemove(/(?:no|not|skip|remove|don't|dont|বাদ|না|nahi|mat)\b[^.\n]{0,25}\b(mid[\s-]?morning|মিড[\s-]?মর্নিং)/i, 'Mid-Morning');
+  checkRemove(/(?:no|not|skip|remove|don't|dont|বাদ|না|nahi|mat)\b[^.\n]{0,25}\b(lunch|দুপুর)/i, 'Lunch');
+  checkRemove(/(?:no|not|skip|remove|don't|dont|বাদ|না|nahi|mat)\b[^.\n]{0,25}\b(tiffin|evening|বিকেল|tea|shaam)/i, 'Evening Tiffin');
+  checkRemove(/(?:no|not|skip|remove|don't|dont|বাদ|না|nahi|mat)\b[^.\n]{0,25}\b(dinner|night|রাত|raat)/i, 'Dinner');
+
+  // Allow adding a slot back if user explicitly says "add mid morning"
+  if (/\b(add|include|keep|যোগ)\b[^.\n]{0,20}\b(mid[\s-]?morning|মিড[\s-]?মর্নিং)/i.test(lastMsg)) removedSlots.delete('Mid-Morning');
+  if (/\b(add|include|keep|যোগ)\b[^.\n]{0,20}\b(evening|tiffin|বিকেল)/i.test(lastMsg)) removedSlots.delete('Evening Tiffin');
+
+  const isApproval = /^(ok|okay|yes|haan|ha|হ্যাঁ|ঠিক আছে|apply|add|save|done|looks good|confirm)\b/i.test(lastMsg.trim());
+
+  return { goal, dietType, budget, months, removedSlots: [...removedSlots], isApproval, lastMsg, allUserText };
 }
 
-function getSafetyRefusal(
-  lang: Language,
-  isPregnant: boolean,
-  bmi: number | null,
-  budget: number
-): string {
-  const reasonTag = isPregnant
-    ? {
-        bengali: 'আপনি বর্তমানে গর্ভবতী (Pregnant)',
-        hinglish: 'Aap abhi pregnant hain',
-        english: 'you are currently pregnant',
-      }
-    : {
-        bengali: `আপনার BMI (${bmi}) ১৮.৫-এর নিচে (Underweight)`,
-        hinglish: `aapka BMI (${bmi}) 18.5 se kam hai (Underweight)`,
-        english: `your BMI (${bmi}) is below 18.5 (Underweight)`,
-      };
-
-  const b1 = Math.round(budget * 0.2);
-  const b2 = Math.round(budget * 0.12);
-  const b3 = Math.round(budget * 0.35);
-  const b4 = Math.round(budget * 0.13);
-  const b5 = Math.max(10, budget - (b1 + b2 + b3 + b4));
-
-  if (lang === 'bengali') {
-    return `⚠️ **নিরাপদ পুষ্টি সতর্কতা (Safety Guidance)**
-${reasonTag.bengali} — তাই কোনোভাবেই ওজন কমানোর বা ক্র্যাশ ডায়েট করা নিরাপদ নয়। সুস্থ মা ও শিশুর/শরীরের জন্য পর্যাপ্ত ক্যালোরি, আয়রন, ক্যালসিয়াম, ফলিক অ্যাসিড ও প্রোটিন প্রয়োজন।
-
-আপনার দৈনিক **₹${budget}** বাজেটে নিরাপদ ও পুষ্টিকর ভারতীয়/বাঙালি খাদ্যতালিকা:
-• **সকালের নাশতা (Breakfast) (~₹${b1}):** ২টি আটার রুটি বা চিঁড়ে/ওটস + ১টি সেদ্ধ ডিম বা ছানা/প্যালং ডাল
-• **মিড-মর্নিং (Mid-Morning) (~₹${b2}):** ১টি পাকা কলা বা পেয়ারা + ভেজানো ছোলা/বাদাম
-• **দুপুরের খাবার (Lunch) (~₹${b3}):** ভাত + ঘন মসুর/মুগ ডাল + সবুজ শাকসবজি + মাছ/ডিম/সয়াবিন + ১ চামচ লেবু
-• **বিকেলের টিফিন (Evening Tiffin) (~₹${b4}):** ১ গ্লাস দুধ বা টক দই + মুড়ি/ছাতুর শরবত
-• **রাতের খাবার (Dinner) (~₹${b5}):** ২-৩টি রুটি + ডাল বা সবজি + ডিম/পনির/মাছ
-
-🩺 অনুগ্রহ করে কোনো ডায়েট শুরু করার আগে আপনার ডাক্তারের পরামর্শ নিন। আপনি চাইলে এই খাবারের বিকল্প বা রেসিপি জানতে পারেন!`;
-  }
-
-  if (lang === 'hinglish') {
-    return `⚠️ **Safe Nutrition Alert**
-${reasonTag.hinglish} — isliye crash dieting ya weight loss bilkul safe nahi hai. Aapke aur baby/body ke liye balanced calories, iron, calcium, folate aur protein zaroori hai.
-
-Aapke daily **₹${budget}** budget mein safe Indian/Bengali nutrition plan:
-• **Breakfast (~₹${b1}):** 2 atta roti ya poha/chira + 1 boiled egg ya dahi/paneer
-• **Mid-Morning (~₹${b2}):** 1 seasonal fruit (kela/amrood) + bhige chane/moongfali
-• **Lunch (~₹${b3}):** Chawal + gaadhi dal (masoor/moong) + hari sabzi + fish/egg/soya + nimbu
-• **Evening Tiffin (~₹${b4}):** 1 glass doodh ya dahi + sattu/murmura
-• **Dinner (~₹${b5}):** 2-3 roti + dal ya sabzi + anda/paneer
-
-🩺 Koi bhi diet follow karne se pehle apne doctor se zaroor consult karein. Aap aur koi sawal pooch sakte hain!`;
-  }
-
-  return `⚠️ **Safe Nutrition Guidance**
-Because ${reasonTag.english}, crash dieting or calorie-restricted weight loss is unsafe and strongly discouraged. Instead, your body needs steady nourishment rich in protein, iron, calcium, and folate.
-
-Here is a safe, nourishing Indian/Bengali meal plan within your **₹${budget}/day** budget:
-• **Breakfast (~₹${b1}):** 2 whole-wheat rotis or vegetable poha/chira + 1 boiled egg or paneer/curd
-• **Mid-Morning (~₹${b2}):** 1 seasonal fruit (banana/guava) + soaked Bengal gram or peanuts
-• **Lunch (~₹${b3}):** Rice + thick masoor/moong dal + leafy greens + fish/egg/soya chunks + lemon
-• **Evening Tiffin (~₹${b4}):** 1 glass milk or curd + roasted chana/sattu drink
-• **Dinner (~₹${b5}):** 2–3 rotis + dal or seasonal sabzi + egg/paneer/fish
-
-🩺 Please consult your doctor or obstetrician before making major dietary changes. Ask me if you'd like affordable swaps!`;
-}
-
-function buildFallbackPlan(params: {
+function buildVariedWeeklyPlan(params: {
   lang: Language;
+  goal: 'lose' | 'gain' | 'healthy';
+  dietType: 'veg' | 'egg' | 'nonveg';
   budget: number;
-  goal: string;
-  reason: string;
   months: number;
-  dietType: string;
-  customPrefs: string;
+  removedSlots: string[];
   isPregnant: boolean;
-  bmi: number | null;
-  lastUserQuestion: string;
-}): string {
-  const { lang, budget, goal, reason, months, dietType, customPrefs, isPregnant, bmi, lastUserQuestion } = params;
-  const b1 = Math.round(budget * 0.22);
-  const b2 = Math.round(budget * 0.1);
-  const b3 = Math.round(budget * 0.35);
-  const b4 = Math.round(budget * 0.11);
-  const b5 = Math.max(10, budget - (b1 + b2 + b3 + b4));
-  const total = b1 + b2 + b3 + b4 + b5;
+}): WeeklyPlan {
+  const { lang, goal, dietType, budget, months, removedSlots, isPregnant } = params;
+  const effectiveGoal = isPregnant && goal === 'lose' ? 'healthy' : goal;
+  const calMult = effectiveGoal === 'lose' ? 0.85 : effectiveGoal === 'gain' ? 1.2 : 1.0;
+
+  const dayNames =
+    lang === 'bengali'
+      ? ['দিন ১ (সোম)', 'দিন ২ (মঙ্গল)', 'দিন ৩ (বুধ)', 'দিন ৪ (বৃহঃ)', 'দিন ৫ (শুক্র)', 'দিন ৬ (শনি)', 'দিন ৭ (রবি)']
+      : ['Day 1 (Mon)', 'Day 2 (Tue)', 'Day 3 (Wed)', 'Day 4 (Thu)', 'Day 5 (Fri)', 'Day 6 (Sat)', 'Day 7 (Sun)'];
 
   const isVeg = dietType === 'veg';
   const isEgg = dietType === 'egg';
-  const isLose = goal === 'lose' && !isPregnant;
-  const isGain = goal === 'gain';
 
-  // Nutrition estimates per meal [cal, protein(g), carbs(g), fat(g), fiber(g)]
-  const n1 = isLose ? [280, 11, 42, 7, 5] : isGain ? [420, 15, 58, 13, 6] : [330, 13, 46, 9, 5];
-  const n2 = [145, 5, 24, 3, 4];
-  const n3 = isLose ? [460, 22, 62, 11, 9] : isGain ? [650, 28, 86, 18, 10] : [530, 24, 72, 13, 9];
-  const n4 = [170, 7, 25, 4, 4];
-  const n5 = isLose ? [320, 16, 40, 9, 7] : isGain ? [480, 22, 62, 14, 8] : [390, 18, 50, 11, 7];
+  const breakfasts = [
+    { en: isVeg ? 'Vegetable Poha + Curd (100g)' : 'Vegetable Poha + 1 Boiled Egg', bn: isVeg ? 'সবজি চিঁড়ে + টক দই (১০০g)' : 'সবজি চিঁড়ে + ১টি সেদ্ধ ডিম', cal: 310, p: 11, c: 46, f: 8, fib: 4 },
+    { en: isVeg ? '2 Whole-Wheat Rotis + 50g Paneer Bhurji' : '2 Whole-Wheat Rotis + 1 Egg Omelette', bn: isVeg ? '২টি আটার রুটি + ৫০g পনির ভুর্জি' : '২টি আটার রুটি + ১টি ডিম অমলেট', cal: 340, p: 14, c: 42, f: 11, fib: 5 },
+    { en: 'Masala Oats (40g) + Chia/Peanuts (10g)', bn: 'মসলা ওটস (৪০g) + চিনাবাদাম (১০g)', cal: 290, p: 11, c: 40, f: 9, fib: 6 },
+    { en: isVeg ? 'Moong Dal Chilla (2 pcs) + Mint Chutney' : 'Moong Dal Chilla (2 pcs) + 1 Boiled Egg', bn: isVeg ? 'মুগ ডালের চিলা (২টি) + চাটনি' : 'মুগ ডালের চিলা (২টি) + ১টি সেদ্ধ ডিম', cal: 320, p: 15, c: 41, f: 8, fib: 5 },
+    { en: '2 Idlis / Plain Dosa + Sambar', bn: '২টি ইডলি / প্লেন ধোসা + সাম্বার', cal: 295, p: 10, c: 48, f: 5, fib: 4 },
+    { en: isVeg ? 'Chira (Flattened Rice) + Banana + Curd' : 'দই-চিঁড়ে + ১টি কলা + ১টি সেদ্ধ ডিম', bn: isVeg ? 'দই-চিঁড়ে + ১টি পাকা কলা' : 'দই-চিঁড়ে + কলা + ১টি সেদ্ধ ডিম', cal: 330, p: 12, c: 50, f: 7, fib: 4 },
+    { en: 'Vegetable Dalia / Upma (1 bowl) + Sprouts', bn: 'সবজি ডালিয়া / উপমা (১ বাটি) + অঙ্কুরিত ছোলা', cal: 305, p: 12, c: 45, f: 7, fib: 6 },
+  ];
 
-  const totCal = n1[0] + n2[0] + n3[0] + n4[0] + n5[0];
-  const totPro = n1[1] + n2[1] + n3[1] + n4[1] + n5[1];
-  const totCarb = n1[2] + n2[2] + n3[2] + n4[2] + n5[2];
-  const totFat = n1[3] + n2[3] + n3[3] + n4[3] + n5[3];
-  const totFib = n1[4] + n2[4] + n3[4] + n4[4] + n5[4];
+  const midMornings = [
+    { en: '1 Banana + 25g Soaked Chana', bn: '১টি কলা + ২৫g ভেজানো ছোলা', cal: 150, p: 5, c: 28, f: 2, fib: 4 },
+    { en: '1 Guava + 10g Roasted Peanuts', bn: '১টি পেয়ারা + ১০g ভাজা বাদাম', cal: 135, p: 4, c: 19, f: 5, fib: 5 },
+    { en: '1 Apple / Papaya bowl + Lemon water', bn: '১টি আপেল / পেঁপে বাটি + লেবু জল', cal: 110, p: 1, c: 26, f: 0, fib: 4 },
+    { en: 'Sprouted Moong Salad (50g) + Cucumber', bn: 'অঙ্কুরিত মুগ সালাদ (৫০g) + শসা', cal: 130, p: 7, c: 20, f: 1, fib: 5 },
+    { en: '1 Orange / Seasonal Fruit + 4 Almonds', bn: '১টি কমলালেবু / মৌসুমি ফল + ৪টি কাঠবাদাম', cal: 125, p: 3, c: 20, f: 4, fib: 4 },
+    { en: 'Buttermilk / Chhach (1 glass) + 1 Cucumber', bn: 'ঘোল/বাটারমিল্ক (১ গ্লাস) + ১টি শসা', cal: 95, p: 4, c: 10, f: 3, fib: 2 },
+    { en: '1 Pear / Banana + 1 tbsp Flax/Pumpkin Seeds', bn: '১টি নাসপাতি/কলা + ১ চামচ বীজ', cal: 145, p: 4, c: 24, f: 4, fib: 5 },
+  ];
 
-  const isFollowUp = lastUserQuestion.length > 0;
-  const fmtN = (n: number[]) => `🔥 ${n[0]} kcal | 🥩 Protein: ${n[1]}g | 🍚 Carbs: ${n[2]}g | 🧈 Fat: ${n[3]}g | 🌾 Fiber: ${n[4]}g`;
+  const lunches = [
+    { en: isVeg ? 'Rice (1 cup) + Masoor Dal + Palak Sabzi + 50g Soya' : isEgg ? 'Rice (1 cup) + Masoor Dal + Palak + 1 Egg Curry' : 'Rice (1 cup) + Masoor Dal + Palak + 1 pc Rohu Fish', bn: isVeg ? 'ভাত (১ কাপ) + মসুর ডাল + পালং শাক + ৫০g সয়াবিন' : isEgg ? 'ভাত (১ কাপ) + মসুর ডাল + পালং শাক + ১টি ডিম কারি' : 'ভাত (১ কাপ) + মসুর ডাল + পালং শাক + ১ পিস রুই মাছ', cal: 520, p: 24, c: 70, f: 13, fib: 9 },
+    { en: isVeg ? '2 Rotis + Rice (0.5 cup) + Rajma + Salad' : '2 Rotis + Rice (0.5 cup) + Moong Dal + Lau/Bottle Gourd + Chicken/Egg', bn: isVeg ? '২টি রুটি + অল্প ভাত + রাজমা + সালাদ' : '২টি রুটি + অল্প ভাত + মুগ ডাল + লাউ তরকারি + ডিম/চিকেন', cal: 540, p: 25, c: 72, f: 12, fib: 10 },
+    { en: isVeg ? 'Khichdi (1.5 cup) + Mixed Veg + Curd (100g)' : 'Vegetable Khichdi (1.5 cup) + 1 Boiled Egg + Curd', bn: isVeg ? 'সবজি খিচুড়ি (১.৫ কাপ) + টক দই (১০০g)' : 'সবজি খিচুড়ি (১.৫ কাপ) + ১টি ডিম + টক দই', cal: 490, p: 20, c: 68, f: 12, fib: 8 },
+    { en: isVeg ? 'Rice (1 cup) + Chana Dal + Bhindi/Alu Sabzi + 50g Paneer' : 'Rice (1 cup) + Chana Dal + Bhindi Sabzi + 1 pc Fish/Egg', bn: isVeg ? 'ভাত (১ কাপ) + ছোলার ডাল + ঢেঁড়স ভাজি + ৫০g পনির' : 'ভাত (১ কাপ) + ছোলার ডাল + ঢেঁড়স ভাজি + ১ পিস মাছ/ডিম', cal: 535, p: 24, c: 69, f: 15, fib: 9 },
+    { en: isVeg ? 'Rice (1 cup) + Toor Dal + Kumro/Pumpkin + Soya Bhurji' : 'Rice (1 cup) + Toor Dal + Kumro Sabzi + Chicken/Fish Curry', bn: isVeg ? 'ভাত (১ কাপ) + অড়হর ডাল + কুমড়ো তরকারি + সয়াবিন' : 'ভাত (১ কাপ) + ডাল + কুমড়ো তরকারি + মাছ/চিকেন ঝোল', cal: 510, p: 25, c: 66, f: 13, fib: 8 },
+    { en: isVeg ? '2 Rotis + Chole Curry + Onion Lemon Salad' : 'Rice (1 cup) + Moong Dal + Patol/Pointed Gourd + Egg/Fish', bn: isVeg ? '২টি রুটি + কাবুলি ছোলা কারি + লেবু সালাদ' : 'ভাত (১ কাপ) + মুগ ডাল + পটল তরকারি + ডিম/মাছ', cal: 525, p: 23, c: 71, f: 13, fib: 10 },
+    { en: isVeg ? 'Veg Pulao (1.5 cup) + Raita + Soya Chunks' : 'Light Home Chicken/Egg Pulao (1.5 cup) + Cucumber Raita', bn: isVeg ? 'সবজি পোলাও (১.৫ কাপ) + রায়তা + সয়াবিন' : 'হালকা ঘরোয়া চিকেন/ডিম পোলাও (১.৫ কাপ) + শসা রায়তা', cal: 560, p: 26, c: 74, f: 15, fib: 7 },
+  ];
 
-  if (lang === 'bengali') {
-    const bfItem = isVeg
-      ? 'ওটস/চিঁড়ে (৪০ গ্রাম) বা ২টি আটার রুটি + ৫০ গ্রাম ছানা/টক দই'
-      : '২টি আটার রুটি বা চিঁড়ে/ওটস + ১টি সেদ্ধ ডিম (বা ৫০ গ্রাম ছানা)';
-    const lnProtein = isVeg ? '৫০ গ্রাম সয়াবিন/পনির' : isEgg ? '১–২টি ডিম বা ৫০ গ্রাম সয়াবিন' : 'মাছ (রুই/কাতলা ১ পিস) বা ডিম/সয়াবিন';
-    const dnProtein = isVeg ? '৫০ গ্রাম পনির বা সয়াবিন' : '১টি ডিম বা ৫০ গ্রাম পনির/সয়াবিন';
+  const tiffins = [
+    { en: 'Roasted Chana (30g) + Sugar-free Tea', bn: 'ভাজা ছোলা (৩০g) + চিনি ছাড়া চা', cal: 140, p: 7, c: 22, f: 2, fib: 5 },
+    { en: 'Murmura/Muri (30g) + Onion, Tomato & Mustard oil (1 tsp)', bn: 'ঝালমুড়ি (৩০g মুড়ি + শসা, টমেটো)', cal: 155, p: 4, c: 26, f: 4, fib: 3 },
+    { en: 'Sattu Drink (2 tbsp Sattu + Lemon + Water)', bn: 'ছাতুর শরবত (২ চামচ ছাতু + লেবু)', cal: 150, p: 8, c: 24, f: 2, fib: 4 },
+    { en: '1 Bowl Boiled Sweet Corn / Makhana (20g)', bn: '১ বাটি সেদ্ধ ভুট্টা / মাখানা (২০g)', cal: 135, p: 4, c: 24, f: 2, fib: 3 },
+    { en: '2 Digestive Biscuits / Khakhra + Green Tea', bn: '২টি সুগার-ফ্রি বিস্কুট / খাকরা + গ্রিন টি', cal: 120, p: 3, c: 19, f: 4, fib: 2 },
+    { en: 'Sprouts Chaat (40g) + Lemon', bn: 'অঙ্কুরিত ছোলা চাট (৪০g) + লেবু', cal: 145, p: 7, c: 22, f: 2, fib: 5 },
+    { en: '1 Cup Milk / Curd + 1 tsp Chia Seeds', bn: '১ কাপ দুধ / দই + ১ চামচ চিয়া সিড', cal: 160, p: 7, c: 12, f: 8, fib: 3 },
+  ];
 
-    const intro = isFollowUp
-      ? `আপনার কাস্টমাইজেশন/প্রশ্ন ("${lastUserQuestion}") এবং **₹${budget}/দিন** বাজেট (${months} মাসের লক্ষ্য) অনুযায়ী আপডেট করা ডায়েট প্ল্যান:`
-      : `আপনার **${months} মাসের** কাস্টমাইজড ডায়েট চার্ট (দৈনিক বাজেট: **₹${budget}**, ধরন: ${isVeg ? 'সম্পূর্ণ নিরামিষ' : isEgg ? 'ডিমসহ নিরামিষ' : 'আমিষ'}, লক্ষ্য: ${goal || 'সুস্থ জীবনযাপন'}${reason ? `, কারণ: ${reason}` : ''}):`;
-    const prefLine = customPrefs ? `\n✏️ *আপনার পছন্দ/নোট:* ${customPrefs}` : '';
-    const pregNote = isPregnant
-      ? '\n🤰 *গর্ভাবস্থার টিপস: আয়রন ও ফলিক অ্যাসিড সমৃদ্ধ শাকসবজি, ডাল এবং পর্যাপ্ত জল পান করুন।*'
-      : bmi !== null
-      ? `\n📊 *আপনার বর্তমান BMI: ${bmi}*`
-      : '';
+  const dinners = [
+    { en: isVeg ? '2 Whole-Wheat Rotis + Mixed Veg + 50g Paneer' : '2 Whole-Wheat Rotis + Mixed Veg + 1 Boiled Egg', bn: isVeg ? '২টি আটার রুটি + পাঁচমিশালি সবজি + ৫০g পনির' : '২টি আটার রুটি + পাঁচমিশালি সবজি + ১টি সেদ্ধ ডিম', cal: 370, p: 17, c: 46, f: 11, fib: 7 },
+    { en: '2 Rotis + Thick Moong Dal + Sautéed Greens', bn: '২টি রুটি + ঘন মুগ ডাল + শাক ভাজা', cal: 350, p: 15, c: 50, f: 8, fib: 8 },
+    { en: isVeg ? 'Dalia Khichdi (1 bowl) + 40g Soya Chunks' : 'Dalia Khichdi (1 bowl) + 1 Egg Bhurji', bn: isVeg ? 'ডালিয়া খিচুড়ি (১ বাটি) + ৪০g সয়াবিন' : 'ডালিয়া খিচুড়ি (১ বাটি) + ১টি ডিম ভুর্জি', cal: 380, p: 18, c: 52, f: 9, fib: 8 },
+    { en: isVeg ? '2 Rotis + Lauki/Lau Sabzi + 100g Curd' : '2 Rotis + Lauki Sabzi + 1 pc Grilled Fish/Chicken', bn: isVeg ? '২টি রুটি + লাউ ঘন্ট + ১০০g টক দই' : '২টি রুটি + লাউ তরকারি + ১ পিস মাছ/চিকেন', cal: 365, p: 19, c: 45, f: 10, fib: 7 },
+    { en: '2 Besan/Atta Rotis + Masoor Dal + Cucumber Salad', bn: '২টি বেসন-আটার রুটি + মসুর ডাল + শসা সালাদ', cal: 360, p: 16, c: 48, f: 9, fib: 8 },
+    { en: isVeg ? '1 Bowl Veg Soup + 2 Rotis + 50g Paneer' : '1 Bowl Veg Soup + 2 Rotis + 1 Egg', bn: isVeg ? '১ বাটি ভেজ স্যুপ + ২টি রুটি + ৫০g পনির' : '১ বাটি সবজি স্যুপ + ২টি রুটি + ১টি ডিম', cal: 385, p: 18, c: 47, f: 11, fib: 7 },
+    { en: isVeg ? '2 Rotis + Palak Paneer (50g) + Salad' : '2 Rotis + Palak Sabzi + 1 Egg / Fish', bn: isVeg ? '২টি রুটি + পালং পনির (৫০g) + সালাদ' : '২টি রুটি + পালং শাক + ১টি ডিম/মাছ', cal: 390, p: 19, c: 46, f: 12, fib: 8 },
+  ];
 
-    return `${intro}${prefLine}${pregNote}
+  const weights: Record<string, number> = { Breakfast: 0.22, 'Mid-Morning': 0.1, Lunch: 0.35, 'Evening Tiffin': 0.11, Dinner: 0.22 };
+  const activeSlots = ['Breakfast', 'Mid-Morning', 'Lunch', 'Evening Tiffin', 'Dinner'].filter((s) => !removedSlots.includes(s));
+  const totalWeight = activeSlots.reduce((acc, s) => acc + weights[s], 0) || 1;
 
-• **সকাল ৭:৩০–৮:৩০ (Breakfast) (~₹${b1}):** ${bfItem}
-  ↳ ${fmtN(n1)}
-• **সকাল ১০:৩০–১১:০০ (Mid-Morning) (~₹${b2}):** ১টি মৌসুমি ফল (কলা/পেয়ারা) + ৩০ গ্রাম ভেজানো ছোলা
-  ↳ ${fmtN(n2)}
-• **দুপুর ১:০০–২:০০ (Lunch) (~₹${b3}):** ভাত (${isLose ? '১ কাপ' : '১.৫ কাপ'}) + ঘন মসুর/মুগ ডাল + শাকসবজি + ${lnProtein} + লেবু সালাদ
-  ↳ ${fmtN(n3)}
-• **বিকেল ৪:৩০–৫:৩০ (Evening Tiffin) (~₹${b4}):** মুড়ি (৩০ গ্রাম) বা ছাতুর শরবত / ভাজা ছোলা + চিনি ছাড়া চা
-  ↳ ${fmtN(n4)}
-• **রাত ৮:০০–৯:০০ (Dinner) (~₹${b5}):** ২টি আটার রুটি + সবজি/ডাল + ${dnProtein}
-  ↳ ${fmtN(n5)}
+  const days: DayPlan[] = dayNames.map((day, i) => {
+    const rawMeals = [
+      { slot: 'Breakfast', time: '7:30–8:30 AM', data: breakfasts[i] },
+      { slot: 'Mid-Morning', time: '10:30–11:00 AM', data: midMornings[i] },
+      { slot: 'Lunch', time: '1:00–2:00 PM', data: lunches[i] },
+      { slot: 'Evening Tiffin', time: '4:30–5:30 PM', data: tiffins[i] },
+      { slot: 'Dinner', time: '8:00–9:00 PM', data: dinners[i] },
+    ].filter((m) => !removedSlots.includes(m.slot));
 
-📊 **দৈনিক মোট পুষ্টি (Daily Total):** 🔥 ${totCal} kcal | 🥩 Protein: ${totPro}g | 🍚 Carbs: ${totCarb}g | 🧈 Fat: ${totFat}g | 🌾 Fiber: ${totFib}g
-💰 **মোট আনুমানিক দৈনিক খরচ:** ~₹${total} (আপনার ₹${budget} বাজেটের মধ্যে)
-⏳ **সময়সীমা:** অন্তত ${months} মাস মেনে চলুন ও প্রতিদিন ২.৫–৩ লিটার জল পান করুন।`;
-  }
+    let runningCost = 0;
+    const meals: MealItem[] = rawMeals.map((m, idx) => {
+      const isLast = idx === rawMeals.length - 1;
+      const cost = isLast
+        ? Math.max(5, budget - runningCost)
+        : Math.max(5, Math.round((budget * weights[m.slot]) / totalWeight));
+      runningCost += cost;
+      return {
+        slot: m.slot,
+        time: m.time,
+        items: lang === 'bengali' ? m.data.bn : m.data.en,
+        cost,
+        cal: Math.round(m.data.cal * calMult),
+        protein: Math.round(m.data.p * calMult),
+        carbs: Math.round(m.data.c * calMult),
+        fat: Math.round(m.data.f * calMult),
+        fiber: Math.round(m.data.fib * calMult),
+      };
+    });
 
-  if (lang === 'hinglish') {
-    const bfItem = isVeg
-      ? 'Oats/Poha (40g) ya 2 atta roti + 50g paneer/dahi'
-      : '2 atta roti ya poha/oats + 1 boiled egg (ya 50g paneer/dahi)';
-    const lnProtein = isVeg ? '50g soya chunks/paneer' : isEgg ? '1-2 boiled eggs ya soya' : '1 piece fish/chicken ya egg/soya';
-    const dnProtein = isVeg ? '50g paneer/soya' : '1 egg ya 50g paneer/soya';
+    return { day, meals };
+  });
 
-    const intro = isFollowUp
-      ? `Aapke customization/sawal ("${lastUserQuestion}") aur **₹${budget}/day** budget (${months} months plan) ke hisaab se updated plan:`
-      : `Aapka **${months} mahine** ka customized diet plan (Budget: **₹${budget}/day**, Type: ${isVeg ? 'Pure Veg' : isEgg ? 'Eggetarian' : 'Non-Veg'}, Goal: ${goal || 'Healthy'}${reason ? `, Reason: ${reason}` : ''}):`;
-    const prefLine = customPrefs ? `\n✏️ *Aapki preference:* ${customPrefs}` : '';
-    const pregNote = isPregnant
-      ? '\n🤰 *Pregnancy tip: Iron, calcium aur folate ke liye hari sabzi, dal aur doodh/dahi zaroor lein.*'
-      : bmi !== null
-      ? `\n📊 *Current BMI: ${bmi}*`
-      : '';
+  const dailyTargetCal = isPregnant ? 2300 : effectiveGoal === 'lose' ? 1500 : effectiveGoal === 'gain' ? 2200 : 1850;
+  const dailyTargetPro = isPregnant ? 71 : effectiveGoal === 'lose' ? 60 : effectiveGoal === 'gain' ? 75 : 55;
+  const weeklyTarget = {
+    cal: dailyTargetCal * 7,
+    protein: dailyTargetPro * 7,
+    carbs: Math.round((dailyTargetCal * 0.5) / 4) * 7,
+    fat: Math.round((dailyTargetCal * 0.25) / 9) * 7,
+    fiber: (isPregnant ? 28 : 25) * 7,
+  };
 
-    return `${intro}${prefLine}${pregNote}
-
-• **7:30–8:30 AM (Breakfast) (~₹${b1}):** ${bfItem}
-  ↳ ${fmtN(n1)}
-• **10:30–11:00 AM (Mid-Morning) (~₹${b2}):** 1 seasonal fruit (kela/amrood) + 30g bhige chane
-  ↳ ${fmtN(n2)}
-• **1:00–2:00 PM (Lunch) (~₹${b3}):** Chawal (${isLose ? '1 cup' : '1.5 cup'}) + masoor/moong dal + hari sabzi + ${lnProtein} + nimbu salad
-  ↳ ${fmtN(n3)}
-• **4:30–5:30 PM (Evening Tiffin) (~₹${b4}):** Murmura (30g) / sattu drink ya bhuna chana + bina cheeni chai
-  ↳ ${fmtN(n4)}
-• **8:00–9:00 PM (Dinner) (~₹${b5}):** 2 atta roti + dal/sabzi + ${dnProtein}
-  ↳ ${fmtN(n5)}
-
-📊 **Daily Total Nutrition:** 🔥 ${totCal} kcal | 🥩 Protein: ${totPro}g | 🍚 Carbs: ${totCarb}g | 🧈 Fat: ${totFat}g | 🌾 Fiber: ${totFib}g
-💰 **Estimated Daily Cost:** ~₹${total} (aapke ₹${budget} budget ke andar)
-⏳ **Timeline:** Kam se kam ${months} months tak consistent rahein aur roz 2.5–3L paani piyein.`;
-  }
-
-  const bfItem = isVeg
-    ? 'Vegetable oats/poha (40g) or 2 whole-wheat rotis + 50g paneer/curd'
-    : 'Vegetable poha/oats or 2 whole-wheat rotis + 1 boiled egg (or curd)';
-  const lnProtein = isVeg ? '50g soya chunks/paneer' : isEgg ? '1–2 eggs or 50g soya chunks' : '1 piece fish/chicken or egg/soya';
-  const dnProtein = isVeg ? '50g paneer or soya' : '1 egg or 50g paneer/soya';
-
-  const intro = isFollowUp
-    ? `Updated plan based on your customization/question ("${lastUserQuestion}") and **₹${budget}/day** budget (${months}-month plan):`
-    : `Your **${months}-month** customized diet plan (Budget: **₹${budget}/day**, Type: ${isVeg ? 'Vegetarian' : isEgg ? 'Eggetarian' : 'Non-Veg'}, Goal: ${goal || 'Healthy'}${reason ? `, Reason: ${reason}` : ''}):`;
-  const prefLine = customPrefs ? `\n✏️ *Your Preferences:* ${customPrefs}` : '';
-  const pregNote = isPregnant
-    ? '\n🤰 *Pregnancy note: Prioritize iron, calcium, and folate-rich foods like leafy greens, dal, dairy, and protein.*'
-    : bmi !== null
-    ? `\n📊 *Current BMI: ${bmi}*`
-    : '';
-
-  return `${intro}${prefLine}${pregNote}
-
-• **7:30–8:30 AM (Breakfast) (~₹${b1}):** ${bfItem}
-  ↳ ${fmtN(n1)}
-• **10:30–11:00 AM (Mid-Morning) (~₹${b2}):** 1 seasonal fruit (banana/guava) + 30g soaked Bengal gram
-  ↳ ${fmtN(n2)}
-• **1:00–2:00 PM (Lunch) (~₹${b3}):** Rice (${isLose ? '1 cup' : '1.5 cups'}) + thick masoor/moong dal + leafy sabzi + ${lnProtein} + lemon salad
-  ↳ ${fmtN(n3)}
-• **4:30–5:30 PM (Evening Tiffin) (~₹${b4}):** Roasted chana / murmura (30g) or sattu drink + unsweetened tea
-  ↳ ${fmtN(n4)}
-• **8:00–9:00 PM (Dinner) (~₹${b5}):** 2 whole-wheat rotis + dal or mixed veg + ${dnProtein}
-  ↳ ${fmtN(n5)}
-
-📊 **Daily Total Nutrition:** 🔥 ${totCal} kcal | 🥩 Protein: ${totPro}g | 🍚 Carbs: ${totCarb}g | 🧈 Fat: ${totFat}g | 🌾 Fiber: ${totFib}g
-💰 **Estimated Daily Cost:** ~₹${total} (within your ₹${budget} budget)
-⏳ **Timeline:** Stay consistent for at least ${months} months with 2.5–3L daily water intake.`;
+  return { days, weeklyTarget, removedSlots, budgetPerDay: budget, months };
 }
 
-async function queryGeminiDietChat(params: {
+async function queryGeminiConversational(params: {
   apiKey: string;
   lang: Language;
   profile?: UserProfile;
-  goal: string;
-  budget: number;
-  reason: string;
-  months: number;
-  dietType: string;
-  customPrefs: string;
   bmi: number | null;
   isPregnant: boolean;
   messages: ChatMessage[];
-}): Promise<string | null> {
-  const { apiKey, lang, profile, goal, budget, reason, months, dietType, customPrefs, bmi, isPregnant, messages } = params;
+  fallbackPlan: WeeklyPlan;
+}): Promise<{ reply: string; weeklyPlan?: WeeklyPlan; askToApply?: boolean } | null> {
+  const { apiKey, lang, profile, bmi, isPregnant, messages, fallbackPlan } = params;
+  const langName = lang === 'bengali' ? 'Bengali (বাংলা)' : lang === 'hinglish' ? 'Hinglish' : 'English';
 
-  const langInstruction =
-    lang === 'bengali'
-      ? 'Respond strictly in natural Bengali script (বাংলা). Use clear bullet points and ₹ for prices.'
-      : lang === 'hinglish'
-      ? 'Respond strictly in friendly Hinglish (Hindi words in English/Roman script mixed with simple English). Use clear bullet points and ₹ for prices.'
-      : 'Respond strictly in clear, warm English. Use clear bullet points and ₹ for prices.';
+  const systemInstruction = `You are BloomCare AI Dietitian, a friendly conversational assistant for women's health and Indian/Bengali home-cooked nutrition.
+Always reply in ${langName}.
+User profile: Name=${profile?.name || 'User'}, Age=${profile?.age || '?'}, Weight=${profile?.weight || '?'}kg, Height=${profile?.height || '?'}cm, BMI=${bmi ?? '?'}, Pregnant=${isPregnant ? 'YES' : 'no'}.
 
-  const systemInstruction = `You are BloomCare AI Nutritionist, a compassionate women's health & budget dietitian specializing in Indian & Bengali home-cooked food.
-${langInstruction}
+CRITICAL BEHAVIOR:
+1. Talk naturally like a helpful dietitian in chat (NO stiff questionnaires).
+2. If the user hasn't shared their goal or daily budget yet, warmly ask them in 1-2 short sentences (mentioning you can build a 7-day varied weekly plan for their exact budget and >=2 month timeline).
+3. As soon as the user mentions a goal, budget, or asks for a diet plan or any change (like "I don't eat mid-morning", "make it veg", "swap dinner to khichdi"), AUTOMATICALLY understand their intent, update the 7-day varied weeklyPlan (every day must have different dishes!), and include nutrition per meal (cal, protein, carbs, fat, fiber, cost).
+4. Whenever you generate or modify weeklyPlan, set "askToApply": true and end your reply by asking if they like it and if you should add/apply it to their daily plan.
+5. Safety: If pregnant or BMI < 18.5, NEVER give a crash weight-loss diet; guide to safe nourishing meals.
 
-User Context:
-- Name: ${profile?.name || 'User'}
-- Age: ${profile?.age || 'Unknown'}, Weight: ${profile?.weight || 'Unknown'} kg, Height: ${profile?.height || 'Unknown'} cm, BMI: ${bmi ?? 'Unknown'}
-- Pregnancy status: ${isPregnant ? `Pregnant (${profile?.weeks || '?'} weeks)` : profile?.pregnant || 'no'}
-- Goal: ${goal || 'healthy'}
-- Diet Type: ${dietType || 'nonveg'} (strictly respect veg / eggetarian / non-veg)
-- Custom Preferences / Dislikes: ${customPrefs || 'None specified'}
-- Daily Food Budget: ₹${budget} per day (CRITICAL: You MUST design the plan to fit ~₹${budget}/day, showing estimated ₹ cost per meal and total ~₹${budget}. Never default to ₹100 unless the user's budget is 100.)
-- Reason: ${reason || 'General wellness'}
-- Timeline: ${months} months (sustainable, minimum 2 months)
-
-Rules:
-1. Safety first: Never recommend crash diets, starvation, or unsafe weight loss, especially if pregnant or BMI < 18.5.
-2. When generating or customizing a diet plan, always structure it into 5 timed meals:
-   - Breakfast (7:30–8:30 AM)
-   - Mid-Morning (10:30–11:00 AM)
-   - Lunch (1:00–2:00 PM)
-   - Evening Tiffin (4:30–5:30 PM)
-   - Dinner (8:00–9:00 PM)
-3. CRITICAL: For EVERY meal, you MUST show: exact food items & quantities, estimated ₹ cost, and exact nutrition breakdown: Calories (kcal), Protein (g), Carbs (g), Fat (g), and Fiber (g). At the end, show the **Daily Total** (Total kcal, Protein g, Carbs g, Fat g, Fiber g, and Total ₹).
-4. If the user asks to customize any meal or swap foods in the chat, immediately regenerate the affected meal(s) or full plan with updated calories, protein, carbs, fat, fiber, and ₹ cost.`;
+Return ONLY valid JSON matching:
+{
+  "reply": "string (short friendly chat message in ${langName})",
+  "askToApply": boolean,
+  "weeklyPlan": {
+    "days": [
+      { "day": "Day 1 (Mon)", "meals": [ { "slot": "Breakfast", "time": "7:30–8:30 AM", "items": "...", "cost": 25, "cal": 310, "protein": 11, "carbs": 46, "fat": 8, "fiber": 4 } ] }
+    ],
+    "weeklyTarget": ${JSON.stringify(fallbackPlan.weeklyTarget)},
+    "removedSlots": ["..."],
+    "budgetPerDay": 120,
+    "months": 2
+  }
+}
+If you are just asking an initial question and not generating a plan yet, omit "weeklyPlan" and set "askToApply": false.`;
 
   const contents = messages
     .filter((m) => typeof (m?.content ?? m?.text) === 'string' && (m?.content ?? m?.text)!.trim() !== '')
-    .slice(-12)
+    .slice(-10)
     .map((m) => ({
       role: m.role === 'assistant' || m.role === 'model' ? 'model' : 'user',
       parts: [{ text: String(m.content ?? m.text).trim().slice(0, 1500) }],
     }));
 
-  if (contents.length === 0) {
-    contents.push({
-      role: 'user',
-      parts: [
-        {
-          text: `Please create my ${months}-month personalized diet plan for my goal (${goal}) within my ₹${budget}/day budget. Reason: ${reason || 'better health'}.`,
-        },
-      ],
-    });
-  }
+  if (contents.length === 0) return null;
 
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   for (const model of models) {
@@ -344,120 +294,134 @@ Rules:
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents,
             generationConfig: {
-              temperature: 0.6,
-              maxOutputTokens: 1200,
+              temperature: 0.5,
+              maxOutputTokens: 3500,
+              responseMimeType: 'application/json',
             },
           }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(18000),
         }
       );
-
       if (!res.ok) continue;
       const data = await res.json();
-      const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text && text.trim()) {
-        return text.trim();
+      const rawText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed.reply === 'string') {
+        return {
+          reply: parsed.reply,
+          weeklyPlan: parsed.weeklyPlan && Array.isArray(parsed.weeklyPlan.days) ? parsed.weeklyPlan : undefined,
+          askToApply: Boolean(parsed.askToApply),
+        };
       }
     } catch {
-      // Try next model or fall back
+      // Try next model or fallback
     }
   }
-
   return null;
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json().catch(() => null)) as DietChatRequest | null;
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    let body: DietChatRequest;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
     }
 
     const lang = normalizeLanguage(body.language);
     const profile = body.profile && typeof body.profile === 'object' ? body.profile : {};
-    const goal = typeof body.goal === 'string' ? body.goal.trim().slice(0, 120) : 'healthy';
-    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
-    const parsedBudget = Number(body.budget);
-    const budget = Number.isFinite(parsedBudget) && parsedBudget >= 20 ? Math.round(parsedBudget) : 120;
-    const parsedMonths = Number(body.months);
-    const months = Number.isFinite(parsedMonths) ? Math.max(2, Math.round(parsedMonths)) : 2;
-    const dietType = typeof body.dietType === 'string' ? body.dietType.trim().toLowerCase().slice(0, 20) : 'nonveg';
-    const customPrefs = typeof body.customPrefs === 'string' ? body.customPrefs.trim().slice(0, 300) : '';
     const messages = Array.isArray(body.messages) ? body.messages : [];
+    const currentPlan = body.currentPlan || null;
 
     const isPregnant = String(profile?.pregnant ?? '').toLowerCase() === 'yes';
     const bmi = computeBmi(profile);
-    const loseGoal = isWeightLossGoal(goal, messages);
+    const ctx = extractContextFromChat(messages, currentPlan);
 
-    // Safety guardrail: refuse crash weight loss if pregnant or BMI < 18.5
-    if ((isPregnant || (bmi !== null && bmi < 18.5)) && loseGoal) {
-      const reply = getSafetyRefusal(lang, isPregnant, bmi, budget);
-      return NextResponse.json({
-        reply,
-        safetyBlocked: true,
-        fallback: false,
+    // Safety guardrail if pregnant or BMI < 18.5 and user asks to lose weight
+    if ((isPregnant || (bmi !== null && bmi < 18.5)) && ctx.goal === 'lose') {
+      const safePlan = buildVariedWeeklyPlan({
+        lang,
+        goal: 'healthy',
+        dietType: ctx.dietType,
+        budget: ctx.budget,
+        months: ctx.months,
+        removedSlots: ctx.removedSlots,
+        isPregnant,
       });
+      const reply =
+        lang === 'bengali'
+          ? `⚠️ ${isPregnant ? 'আপনি গর্ভবতী' : `আপনার BMI (${bmi}) ১৮.৫-এর নিচে`} — তাই ওজন কমানোর ক্র্যাশ ডায়েট নিরাপদ নয়। আমি আপনার জন্য **₹${ctx.budget}/দিন** বাজেটে ৭ দিনের নিরাপদ ও পুষ্টিকর সাপ্তাহিক ডায়েট প্ল্যান তৈরি করেছি। আপনি চাইলে কোনো খাবার বদলাতে বলতে পারেন, অথবা এটি কি আপনার দৈনিক প্ল্যানে যোগ করব?`
+          : lang === 'hinglish'
+          ? `⚠️ ${isPregnant ? 'Aap pregnant hain' : `Aapka BMI (${bmi}) 18.5 se kam hai`} — isliye weight-loss diet safe nahi hai. Maine aapke liye **₹${ctx.budget}/day** budget mein 7 din ka safe nourishing plan banaya hai. Kya main ise aapke daily plan mein add kar doon?`
+          : `⚠️ Because ${isPregnant ? 'you are pregnant' : `your BMI (${bmi}) is below 18.5`}, a weight-loss diet is not safe. I created a nourishing 7-day plan within **₹${ctx.budget}/day** instead. Would you like me to add this to your daily plan?`;
+
+      return NextResponse.json({ reply, weeklyPlan: safePlan, askToApply: true, safetyBlocked: true });
     }
+
+    const fallbackPlan = buildVariedWeeklyPlan({
+      lang,
+      goal: ctx.goal,
+      dietType: ctx.dietType,
+      budget: ctx.budget,
+      months: ctx.months,
+      removedSlots: ctx.removedSlots,
+      isPregnant,
+    });
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (apiKey) {
-      const aiReply = await queryGeminiDietChat({
+      const aiRes = await queryGeminiConversational({
         apiKey,
         lang,
         profile,
-        goal,
-        budget,
-        reason,
-        months,
-        dietType,
-        customPrefs,
         bmi,
         isPregnant,
         messages,
+        fallbackPlan,
       });
-      if (aiReply) {
-        return NextResponse.json({
-          reply: aiReply,
-          safetyBlocked: false,
-          fallback: false,
-        });
+      if (aiRes) {
+        return NextResponse.json(aiRes);
       }
     }
 
-    const lastUserMsg = [...messages].reverse().find((m) => (m?.role ?? 'user') === 'user');
-    const lastUserQuestion =
-      messages.length > 1 ? String(lastUserMsg?.content ?? lastUserMsg?.text ?? '').trim() : '';
+    // Smart conversational fallback when GEMINI_API_KEY is not configured
+    if (ctx.isApproval && currentPlan) {
+      const reply =
+        lang === 'bengali'
+          ? 'দারুণ! ✅ আপনার ৭ দিনের সাপ্তাহিক ডায়েট প্ল্যানটি সেভ করা হয়েছে। নিচের **"📥 Log Today\'s Meals"** বাটনে চাপলেই আজকের খাবারগুলো আপনার ডেইলি ট্র্যাকারে যোগ হয়ে যাবে!'
+          : lang === 'hinglish'
+          ? 'Badhiya! ✅ Aapka 7-day weekly diet plan save ho gaya hai. Neeche **"📥 Log Today\'s Meals"** par click karke aaj ka khana daily tracker mein add kar sakti hain!'
+          : 'Awesome! ✅ Your 7-day weekly diet plan is saved. Click **"📥 Log Today\'s Meals"** below anytime to add today’s meals straight into your daily tracker!';
+      return NextResponse.json({ reply, weeklyPlan: currentPlan, askToApply: false, applied: true });
+    }
 
-    const fallbackReply = buildFallbackPlan({
-      lang,
-      budget,
-      goal,
-      reason,
-      months,
-      dietType,
-      customPrefs,
-      isPregnant,
-      bmi,
-      lastUserQuestion,
-    });
+    const removedNote = ctx.removedSlots.length
+      ? lang === 'bengali'
+        ? ` (${ctx.removedSlots.join(', ')} বাদ দেওয়া হয়েছে)`
+        : ` (Removed: ${ctx.removedSlots.join(', ')})`
+      : '';
+
+    const reply =
+      lang === 'bengali'
+        ? `আপনার কথা বুঝেছি! আমি **₹${ctx.budget}/দিন** বাজেট এবং **${ctx.months} মাসের** লক্ষ্য অনুযায়ী প্রতিদিন আলাদা মেনুসহ **৭ দিনের সাপ্তাহিক ডায়েট প্ল্যান** তৈরি/আপডেট করেছি${removedNote}। নিচে পুরো সপ্তাহের পুষ্টিগুণ চার্ট দেখুন। সব পরিবর্তন ঠিক থাকলে কি আমি এটি আপনার দৈনিক প্ল্যানে যোগ করে দেব?`
+        : lang === 'hinglish'
+        ? `Samajh gayi! Maine aapke **₹${ctx.budget}/day** budget aur **${ctx.months} months** goal ke hisaab se har roz alag menu ke saath **7-day weekly diet plan** update kar diya hai${removedNote}. Neeche weekly nutrient chart dekhein — kya main ise aapke daily plan mein add kar doon?`
+        : `Got it! I created/updated your **7-day varied weekly diet plan** for **₹${ctx.budget}/day** over **${ctx.months} months**${removedNote}. Check the weekly nutrient fulfillment chart below — shall I add this to your daily plan?`;
 
     return NextResponse.json({
-      reply: fallbackReply,
-      safetyBlocked: false,
+      reply,
+      weeklyPlan: fallbackPlan,
+      askToApply: true,
       fallback: true,
     });
   } catch {
-    return NextResponse.json(
-      { error: 'Unable to generate diet guidance right now' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Unable to process diet chat request.' }, { status: 500 });
   }
 }

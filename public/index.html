@@ -183,6 +183,15 @@ body { top: 0 !important; position: static !important; }
 .dp-pill{flex:1;min-width:90px;padding:9px 10px;border-radius:12px;border:1.5px solid var(--border);background:rgba(255,255,255,.75);color:var(--plum);font-size:12.5px;font-weight:700;cursor:pointer;text-align:center;transition:all .2s;}
 .dp-pill.active{background:linear-gradient(135deg,var(--rose),var(--mauve));color:#fff;border-color:transparent;box-shadow:0 4px 12px rgba(232,96,138,.25);}
 .dp-chat{max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:9px;margin:12px 0;padding:4px 2px;}
+.dp-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.dp-chip{background:rgba(232,96,138,.09);border:1px solid var(--rose-l);color:var(--plum);padding:5px 10px;border-radius:50px;font-size:11px;font-weight:600;cursor:pointer;}
+.dp-chip:hover{background:rgba(232,96,138,.18);}
+.dp-day-tabs{display:flex;gap:5px;overflow-x:auto;padding:4px 0 8px;scrollbar-width:none;}
+.dp-day-tabs::-webkit-scrollbar{display:none;}
+.dp-day-tab{flex-shrink:0;padding:6px 11px;border-radius:50px;border:1.5px solid var(--border);background:rgba(255,255,255,.8);color:var(--muted);font-size:11px;font-weight:700;cursor:pointer;}
+.dp-day-tab.active{background:linear-gradient(135deg,var(--plum),var(--rose));color:#fff;border-color:transparent;}
+.dp-meal-card{background:rgba(255,255,255,.82);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:7px;font-size:12px;line-height:1.5;}
+.dp-chart-box{background:rgba(123,59,110,.05);border:1.5px solid var(--border);border-radius:14px;padding:12px;margin-top:10px;}
 .dp-msg{padding:11px 13px;border-radius:14px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;}
 .dp-msg.user{align-self:flex-end;max-width:85%;background:linear-gradient(135deg,var(--rose),var(--mauve));color:#fff;border-bottom-right-radius:4px;}
 .dp-msg.bot{align-self:flex-start;max-width:95%;background:rgba(253,232,239,.65);border:1.5px solid var(--rose-l);color:var(--text);border-bottom-left-radius:4px;}
@@ -607,23 +616,31 @@ body { top: 0 !important; position: static !important; }
 
   <div class="card" id="diet-planner-card" style="margin-top:16px">
     <div class="ct">🤖 AI Diet &amp; Budget Planner</div>
-    <p class="hint" style="margin-bottom:10px">Choose your preferred language to start your personalized budget-friendly diet plan.</p>
+    <p class="hint" style="margin-bottom:10px">Choose your language to chat naturally with BloomCare AI — get a varied 7-day weekly plan &amp; nutrient chart.</p>
     <div class="dp-langs" id="dp-langs">
       <button type="button" class="dp-pill" data-lang="bengali" onclick="selectDietLang('bengali')">বাংলা (Bengali)</button>
       <button type="button" class="dp-pill" data-lang="english" onclick="selectDietLang('english')">English</button>
       <button type="button" class="dp-pill" data-lang="hinglish" onclick="selectDietLang('hinglish')">Hinglish</button>
     </div>
-    <div id="dp-form" style="display:none"></div>
     <div id="dp-chat-wrap" style="display:none">
       <div class="dp-chat" id="dp-chat"></div>
-      <div class="ai-load" id="dp-load"><span class="spin"></span><span id="dp-load-txt">Generating your diet plan...</span></div>
-      <div class="dp-fup" id="dp-fup-row" style="display:none">
-        <input type="text" id="dp-followup" placeholder="Ask a follow-up or customize a meal..." onkeydown="if(event.key==='Enter')sendDietFollowup()" />
-        <button type="button" class="btn sm" onclick="sendDietFollowup()">Send</button>
+      <div class="ai-load" id="dp-load"><span class="spin"></span><span id="dp-load-txt">Thinking...</span></div>
+      <div class="dp-chips" id="dp-chips"></div>
+      <div class="dp-fup" id="dp-fup-row">
+        <input type="text" id="dp-followup" placeholder="Tell me your goal, budget, or any change..." onkeydown="if(event.key==='Enter')sendDietMessage()" />
+        <button type="button" class="btn sm" onclick="sendDietMessage()">Send</button>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        <button type="button" class="btn sec xs" onclick="customizeDietPlan()">✏️ Customize Plan</button>
-        <button type="button" class="btn sec xs" onclick="resetDietPlanner()">🔄 Start Over</button>
+      <div id="dp-apply-bar" style="display:none;margin-top:10px" class="rb safe">
+        <b id="dp-apply-txt">✅ Apply these changes to your daily plan?</b>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:7px">
+          <button type="button" class="btn mint sm" onclick="applyWeeklyPlan()">✅ OK, Add to My Daily Plan</button>
+          <button type="button" class="btn sec sm" onclick="N('dp-followup').focus()">✏️ Ask Another Change</button>
+        </div>
+      </div>
+      <div id="dp-weekly-view" style="display:none;margin-top:14px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button type="button" id="dp-log-today-btn" class="btn amr sm" style="display:none" onclick="logPlanDayToTracker()">📥 Log Today's Meals to Tracker</button>
+        <button type="button" class="btn sec xs" onclick="resetDietPlanner()">🔄 New Chat</button>
       </div>
     </div>
   </div>
@@ -2143,150 +2160,96 @@ function addManualFood(){
 }
 
 // ════════════════════════════════════════
-// AI DIET & BUDGET PLANNER
+// AI DIET & BUDGET PLANNER (Conversational + 7-Day Plan)
 // ════════════════════════════════════════
-const DIET_I18N = {
+const DIET_CHAT_I18N = {
   bengali: {
-    goalLbl: '১. আপনার লক্ষ্য কী?',
-    goals: [
-      { v: 'lose', l: 'ওজন কমানো (Lose weight)' },
-      { v: 'gain', l: 'ওজন বাড়ানো (Gain weight)' },
-      { v: 'healthy_pcos', l: 'সুস্থ থাকা ও PCOS কেয়ার (Healthy & PCOS)' }
+    greet: 'নমস্কার! 🌸 আমি আপনার AI ডায়েট ও বাজেট প্ল্যানার। আপনার লক্ষ্য (যেমন ওজন কমানো/বাড়ানো), দৈনিক বাজেট (₹), সময়সীমা (অন্তত ২ মাস), এবং কোন খাবার খান বা খান না—নিজের ভাষায় লিখে জানান। আমি পুরো ৭ দিনের আলাদা মেনু ও পুষ্টি চার্ট তৈরি করে দেব!',
+    ph: 'যেমন: ওজন কমাতে চাই, বাজেট ₹১২০/দিন, ৩ মাস, মিড-মর্নিং খাই না...',
+    loading: 'আপনার ৭ দিনের ডায়েট প্ল্যান তৈরি হচ্ছে...',
+    applyAsk: 'এই সাপ্তাহিক প্ল্যান ও পরিবর্তনগুলো কি আপনার দৈনিক প্ল্যানে যোগ করব?',
+    chips: [
+      'ওজন কমাতে চাই, বাজেট ₹১২০/দিন, ৩ মাস',
+      'মিড-মর্নিং স্ন্যাক বাদ দাও',
+      'সম্পূর্ণ নিরামিষ (Pure Veg) করো',
+      'রাতের খাবারে রুটি রাখো'
     ],
-    pregWarn: '⚠️ গর্ভাবস্থায় ওজন কমানোর ডায়েট নিরাপদ নয়! মা ও শিশুর সুস্থতার জন্য সুষম ও পুষ্টিকর খাবার প্রয়োজন।',
-    bmiWarn: '⚠️ আপনার BMI ১৮.৫-এর কম। ওজন কমানোর বদলে পুষ্টিকর স্বাস্থ্যকর ডায়েট বেছে নেওয়াই ভালো।',
-    budgetLbl: '২. আপনার দৈনিক বাজেট কত (₹)?',
-    budgetPh: 'যেমন: 120, 150, 200...',
-    reasonLbl: '৩. আপনি কেন এই সিদ্ধান্ত নিচ্ছেন?',
-    reasonPh: 'যেমন: সুস্থ থাকা, এনার্জি বাড়ানো, PCOS নিয়ন্ত্রণ...',
-    monthsLbl: '৪. কত মাসের জন্য প্ল্যান চান? (সর্বনিম্ন ২ মাস)',
-    dietTypeLbl: '৫. খাবারের ধরন (কাস্টমাইজ করুন)',
-    dietTypes: [
-      { v: 'nonveg', l: 'আমিষ (মাছ, ডিম, চিকেন সহ)' },
-      { v: 'egg', l: 'ডিমসহ নিরামিষ (Eggetarian)' },
-      { v: 'veg', l: 'সম্পূর্ণ নিরামিষ (Pure Veg)' }
-    ],
-    prefLbl: '৬. পছন্দ/অপছন্দ (ঐচ্ছিক — যেমন: দুধ নয়, রাতে রুটি)',
-    prefPh: 'যেমন: ডিম নয় পনির, রাতে ভাত নয় রুটি...',
-    submitBtn: '✨ আমার ডায়েট প্ল্যান তৈরি করুন',
-    fupPh: 'খাবার বদলাতে বা প্রশ্ন করতে লিখুন...',
-    loading: 'আপনার বাজেট অনুযায়ী ডায়েট প্ল্যান তৈরি হচ্ছে...',
-    errBudget: 'অনুগ্রহ করে আপনার দৈনিক বাজেট (₹) লিখুন।',
-    errReason: 'অনুগ্রহ করে আপনার কারণটি লিখুন।',
-    errMonths: 'সময়সীমা সর্বনিম্ন ২ মাস হতে হবে।'
+    weeklyTitle: '📅 ১ সপ্তাহের ডায়েট প্ল্যান (প্রতিদিন আলাদা মেনু)',
+    chartTitle: '📊 পুরো সপ্তাহের পুষ্টিগুণ পূরণের চার্ট (৭ দিন)',
+    fulfilled: '✅ পূরণ হয়েছে',
+    shortfall: '⚠️ কম আছে'
   },
   english: {
-    goalLbl: '1. What is your primary goal?',
-    goals: [
-      { v: 'lose', l: 'Lose weight' },
-      { v: 'gain', l: 'Gain weight' },
-      { v: 'healthy_pcos', l: 'Healthy & PCOS care' }
+    greet: 'Hi! 🌸 I am your AI Diet & Budget Planner. Tell me naturally what you want—your goal (lose/gain/healthy), daily budget (₹), duration (min 2 months), and any foods or meal times you want to skip or customize!',
+    ph: 'e.g. Lose weight, ₹120/day, 3 months, I skip mid-morning...',
+    loading: 'Thinking & building your 7-day weekly plan...',
+    applyAsk: 'Are you happy with these changes? Add to your daily plan?',
+    chips: [
+      'Lose weight, ₹120/day, 3 months',
+      "I don't eat mid-morning snack",
+      'Make it pure vegetarian',
+      'Swap dinner to roti & paneer'
     ],
-    pregWarn: '⚠️ Weight-loss diets are not safe during pregnancy. Please prioritize balanced, nourishing nutrition for you and your baby.',
-    bmiWarn: '⚠️ Your BMI is below 18.5. A nourishing, balanced diet is safer than a weight-loss plan.',
-    budgetLbl: '2. What is your daily food budget in ₹?',
-    budgetPh: 'e.g. 120, 150, 200...',
-    reasonLbl: '3. Why are you taking this decision?',
-    reasonPh: 'e.g. Better energy, PCOS balance, healthy routine...',
-    monthsLbl: '4. Duration in months (minimum 2 months)',
-    dietTypeLbl: '5. Diet preference (customize)',
-    dietTypes: [
-      { v: 'nonveg', l: 'Non-Veg (Fish, Egg, Chicken)' },
-      { v: 'egg', l: 'Eggetarian (Veg + Egg)' },
-      { v: 'veg', l: 'Pure Vegetarian' }
-    ],
-    prefLbl: '6. Custom likes / dislikes / allergies (optional)',
-    prefPh: 'e.g. No milk, prefer roti at dinner, love soya...',
-    submitBtn: '✨ Generate My Diet Plan',
-    fupPh: 'Ask a follow-up or swap any meal...',
-    loading: 'Creating your personalized budget diet plan...',
-    errBudget: 'Please enter your daily budget in ₹.',
-    errReason: 'Please share why you are taking this decision.',
-    errMonths: 'Duration must be at least 2 months.'
+    weeklyTitle: '📅 1-Week Varied Diet Plan (7 Days)',
+    chartTitle: '📊 Weekly Nutrient Fulfillment Chart (7-Day Total)',
+    fulfilled: '✅ Fulfilled',
+    shortfall: '⚠️ Below Target'
   },
   hinglish: {
-    goalLbl: '1. Aapka goal kya hai?',
-    goals: [
-      { v: 'lose', l: 'Weight kam karna (Lose weight)' },
-      { v: 'gain', l: 'Weight badhana (Gain weight)' },
-      { v: 'healthy_pcos', l: 'Healthy rehna & PCOS care' }
+    greet: 'Namaste! 🌸 Main aapki AI Diet & Budget Planner hoon. Apna goal (weight loss/gain/healthy), daily budget (₹), duration (min 2 months), aur jo khana pasand/na-pasand hai woh seedha chat mein batayein!',
+    ph: 'jaise: Weight kam karna hai, ₹120/day, 3 months, mid-morning nahi khati...',
+    loading: 'Aapka 7-day weekly plan aur chart ban raha hai...',
+    applyAsk: 'Kya yeh sab changes aapke daily plan mein add kar doon?',
+    chips: [
+      'Weight lose karna hai, ₹120/day, 3 months',
+      'Mid-morning snack hata do',
+      'Pure veg plan banao',
+      'Dinner mein roti aur dal rakho'
     ],
-    pregWarn: '⚠️ Pregnancy mein weight-loss diet safe nahi hai! Apne aur baby ke liye balanced nutrition zaroori hai.',
-    bmiWarn: '⚠️ Aapka BMI 18.5 se kam hai. Weight loss ke bajay healthy nourishing diet lena better rahega.',
-    budgetLbl: '2. Aapka daily food budget kitna hai (₹)?',
-    budgetPh: 'jaise: 120, 150, 200...',
-    reasonLbl: '3. Aap yeh decision kyun le rahi hain?',
-    reasonPh: 'jaise: Energy badhana, PCOS control, healthy lifestyle...',
-    monthsLbl: '4. Kitne mahine ka plan chahiye? (minimum 2 months)',
-    dietTypeLbl: '5. Khane ki pasand (customize karein)',
-    dietTypes: [
-      { v: 'nonveg', l: 'Non-Veg (Fish, Egg, Chicken)' },
-      { v: 'egg', l: 'Eggetarian (Veg + Egg)' },
-      { v: 'veg', l: 'Pure Vegetarian' }
-    ],
-    prefLbl: '6. Custom pasand / allergy (optional)',
-    prefPh: 'jaise: Doodh nahi, raat ko roti chahiye...',
-    submitBtn: '✨ Mera Diet Plan Banao',
-    fupPh: 'Koi meal badalna ho ya sawal poochein...',
-    loading: 'Aapke budget ke hisaab se diet plan ban raha hai...',
-    errBudget: 'Kripya apna daily budget (₹) enter karein.',
-    errReason: 'Kripya apna reason likhein.',
-    errMonths: 'Duration kam se kam 2 months hona chahiye.'
+    weeklyTitle: '📅 1-Week Varied Diet Plan (7 Din)',
+    chartTitle: '📊 Weekly Nutrient Fulfillment Chart (7-Day Total)',
+    fulfilled: '✅ Fulfilled',
+    shortfall: '⚠️ Kam Hai'
   }
 };
 
-let dpState = { lang: null, goal: 'healthy_pcos', budget: '', reason: '', months: 2, dietType: 'nonveg', customPrefs: '', messages: [] };
+let dpState = {
+  lang: null,
+  messages: [],
+  currentPlan: JSON.parse(localStorage.getItem('bc_weekly_plan') || 'null'),
+  selectedDayIdx: 0,
+  applied: Boolean(localStorage.getItem('bc_weekly_plan'))
+};
 
 function selectDietLang(lang) {
   dpState.lang = lang;
   document.querySelectorAll('#dp-langs .dp-pill').forEach(b => {
     b.classList.toggle('active', b.dataset.lang === lang);
   });
-  renderDietForm();
-}
-
-function renderDietForm() {
-  const t = DIET_I18N[dpState.lang || 'english'];
-  const form = N('dp-form');
-  form.style.display = 'block';
-  N('dp-chat-wrap').style.display = 'none';
-  form.innerHTML = `
-    <label>${escapeHtml(t.goalLbl)}</label>
-    <select id="dp-goal" onchange="onDietGoalChange()">
-      ${t.goals.map(g => `<option value="${escapeHtml(g.v)}" ${dpState.goal===g.v?'selected':''}>${escapeHtml(g.l)}</option>`).join('')}
-    </select>
-    <div id="dp-goal-warn"></div>
-    <label>${escapeHtml(t.budgetLbl)}</label>
-    <input type="number" id="dp-budget" min="20" placeholder="${escapeHtml(t.budgetPh)}" value="${escapeHtml(dpState.budget)}" />
-    <label>${escapeHtml(t.reasonLbl)}</label>
-    <input type="text" id="dp-reason" placeholder="${escapeHtml(t.reasonPh)}" value="${escapeHtml(dpState.reason)}" />
-    <label>${escapeHtml(t.monthsLbl)}</label>
-    <input type="number" id="dp-months" min="2" value="${Number(dpState.months) >= 2 ? Number(dpState.months) : 2}" />
-    <label>${escapeHtml(t.dietTypeLbl)}</label>
-    <select id="dp-diet-type">
-      ${t.dietTypes.map(d => `<option value="${escapeHtml(d.v)}" ${dpState.dietType===d.v?'selected':''}>${escapeHtml(d.l)}</option>`).join('')}
-    </select>
-    <label>${escapeHtml(t.prefLbl)}</label>
-    <input type="text" id="dp-prefs" placeholder="${escapeHtml(t.prefPh)}" value="${escapeHtml(dpState.customPrefs)}" />
-    <button type="button" class="btn mt" onclick="submitDietPlan()">${escapeHtml(t.submitBtn)}</button>
-  `;
-  onDietGoalChange();
-}
-
-function onDietGoalChange() {
-  const t = DIET_I18N[dpState.lang || 'english'];
-  const goal = N('dp-goal') ? N('dp-goal').value : dpState.goal;
-  dpState.goal = goal;
-  const warnBox = N('dp-goal-warn');
-  if (!warnBox) return;
-  const bmi = (prof?.weight && prof?.height) ? (prof.weight / ((prof.height / 100) ** 2)) : null;
-  if (prof?.pregnant === 'yes' && goal === 'lose') {
-    warnBox.innerHTML = `<div class="rb danger" style="margin-bottom:10px">${escapeHtml(t.pregWarn)}</div>`;
-  } else if (bmi !== null && bmi < 18.5 && goal === 'lose') {
-    warnBox.innerHTML = `<div class="rb warn" style="margin-bottom:10px">${escapeHtml(t.bmiWarn)}</div>`;
-  } else {
-    warnBox.innerHTML = '';
+  const t = DIET_CHAT_I18N[lang || 'english'];
+  N('dp-chat-wrap').style.display = 'block';
+  N('dp-followup').placeholder = t.ph;
+  if (dpState.messages.length === 0) {
+    dpState.messages = [{ role: 'assistant', content: t.greet }];
   }
+  renderDietChips();
+  renderDietChat();
+  if (dpState.currentPlan) {
+    renderWeeklyPlanView();
+    if (dpState.applied) N('dp-log-today-btn').style.display = 'inline-block';
+  }
+}
+
+function renderDietChips() {
+  const t = DIET_CHAT_I18N[dpState.lang || 'english'];
+  N('dp-chips').innerHTML = t.chips.map(c =>
+    `<button type="button" class="dp-chip" data-txt="${escapeHtml(c)}" onclick="useDietChip(this.dataset.txt)">${escapeHtml(c)}</button>`
+  ).join('');
+}
+
+function useDietChip(txt) {
+  N('dp-followup').value = txt;
+  sendDietMessage();
 }
 
 function getDietProfilePayload() {
@@ -2310,8 +2273,145 @@ function renderDietChat() {
   box.scrollTop = box.scrollHeight;
 }
 
-async function callDietChatApi() {
-  const t = DIET_I18N[dpState.lang || 'english'];
+function renderWeeklyPlanView() {
+  const plan = dpState.currentPlan;
+  const wrap = N('dp-weekly-view');
+  if (!plan || !Array.isArray(plan.days) || !plan.days.length) {
+    wrap.style.display = 'none';
+    return;
+  }
+  const t = DIET_CHAT_I18N[dpState.lang || 'english'];
+  if (dpState.selectedDayIdx >= plan.days.length) dpState.selectedDayIdx = 0;
+  const activeDay = plan.days[dpState.selectedDayIdx];
+
+  // Compute 7-day weekly nutrient totals
+  const tot = { cal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, cost: 0 };
+  plan.days.forEach(d => (d.meals || []).forEach(m => {
+    tot.cal += Number(m.cal) || 0;
+    tot.protein += Number(m.protein) || 0;
+    tot.carbs += Number(m.carbs) || 0;
+    tot.fat += Number(m.fat) || 0;
+    tot.fiber += Number(m.fiber) || 0;
+    tot.cost += Number(m.cost) || 0;
+  }));
+
+  const tgt = plan.weeklyTarget || { cal: 12600, protein: 385, carbs: 1575, fat: 350, fiber: 175 };
+  const bars = [
+    { key: 'cal', label: '🔥 Calories', unit: 'kcal', color: '#E8608A', val: tot.cal, max: tgt.cal },
+    { key: 'protein', label: '🥩 Protein', unit: 'g', color: '#6ECDB5', val: tot.protein, max: tgt.protein },
+    { key: 'carbs', label: '🍚 Carbs', unit: 'g', color: '#F4A742', val: tot.carbs, max: tgt.carbs },
+    { key: 'fat', label: '🧈 Fat', unit: 'g', color: '#64B5D9', val: tot.fat, max: tgt.fat },
+    { key: 'fiber', label: '🌾 Fiber', unit: 'g', color: '#4CAF7D', val: tot.fiber, max: tgt.fiber }
+  ];
+
+  const dayTotals = (activeDay.meals || []).reduce((a, m) => ({
+    cal: a.cal + (Number(m.cal) || 0),
+    protein: a.protein + (Number(m.protein) || 0),
+    carbs: a.carbs + (Number(m.carbs) || 0),
+    fat: a.fat + (Number(m.fat) || 0),
+    fiber: a.fiber + (Number(m.fiber) || 0),
+    cost: a.cost + (Number(m.cost) || 0)
+  }), { cal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, cost: 0 });
+
+  wrap.style.display = 'block';
+  wrap.innerHTML = `
+    <div style="font-family:'Playfair Display',serif;font-size:15px;color:var(--plum);font-weight:700;margin-bottom:6px">${escapeHtml(t.weeklyTitle)}</div>
+    <div class="dp-day-tabs">
+      ${plan.days.map((d, idx) => `<button type="button" class="dp-day-tab ${idx === dpState.selectedDayIdx ? 'active' : ''}" onclick="selectPlanDay(${idx})">${escapeHtml(d.day)}</button>`).join('')}
+    </div>
+    <div>
+      ${(activeDay.meals || []).map(m => `
+        <div class="dp-meal-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
+            <strong style="color:var(--plum)">${escapeHtml(m.slot)} · ${escapeHtml(m.time)}</strong>
+            <span style="font-size:11px;font-weight:700;color:var(--rose)">~₹${Number(m.cost) || 0}</span>
+          </div>
+          <div style="color:var(--text);margin-bottom:4px">${escapeHtml(m.items)}</div>
+          <div style="font-size:11px;color:var(--muted)">🔥 ${Number(m.cal)||0} kcal · 🥩 ${Number(m.protein)||0}g P · 🍚 ${Number(m.carbs)||0}g C · 🧈 ${Number(m.fat)||0}g F · 🌾 ${Number(m.fiber)||0}g Fiber</div>
+        </div>
+      `).join('')}
+      <div class="rb info" style="margin-top:6px;font-size:11.5px">
+        <b>Day Total: 🔥 ${dayTotals.cal} kcal · 🥩 ${dayTotals.protein}g P · 🍚 ${dayTotals.carbs}g C · 🧈 ${dayTotals.fat}g F · 🌾 ${dayTotals.fiber}g Fiber · ~₹${dayTotals.cost}</b>
+      </div>
+    </div>
+    <div class="dp-chart-box">
+      <div style="font-weight:700;font-size:13px;color:var(--plum);margin-bottom:8px">${escapeHtml(t.chartTitle)}</div>
+      ${bars.map(b => {
+        const pct = Math.min(100, Math.round((b.val / Math.max(1, b.max)) * 100));
+        const ok = pct >= 85;
+        return `<div class="nbr">
+          <div class="nbl">
+            <span style="font-weight:600">${b.label}</span>
+            <span>${b.val} / ${b.max} ${b.unit} (${pct}%) <strong style="color:${ok ? '#2e7d32' : '#E07B2A'}">${ok ? t.fulfilled : t.shortfall}</strong></span>
+          </div>
+          <div class="nbg"><div class="nbf" style="width:${pct}%;background:${b.color}"></div></div>
+        </div>`;
+      }).join('')}
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">💰 Weekly Total Cost: ~₹${tot.cost} (~₹${Math.round(tot.cost / 7)}/day) · Plan: ${Number(plan.months) || 2} months</div>
+    </div>
+  `;
+}
+
+function selectPlanDay(idx) {
+  dpState.selectedDayIdx = idx;
+  renderWeeklyPlanView();
+}
+
+function applyWeeklyPlan() {
+  if (!dpState.currentPlan) return;
+  dpState.applied = true;
+  localStorage.setItem('bc_weekly_plan', JSON.stringify(dpState.currentPlan));
+  N('dp-apply-bar').style.display = 'none';
+  N('dp-log-today-btn').style.display = 'inline-block';
+  notify('✅ 7-Day Diet Plan saved to your daily plan!');
+}
+
+function logPlanDayToTracker() {
+  const plan = dpState.currentPlan;
+  if (!plan || !plan.days || !plan.days.length) return;
+  const day = plan.days[dpState.selectedDayIdx] || plan.days[0];
+  const slotMap = {
+    'Breakfast': 'breakfast',
+    'Mid-Morning': 'intermediate',
+    'Lunch': 'lunch',
+    'Evening Tiffin': 'tiffin',
+    'Dinner': 'dinner'
+  };
+  let added = 0;
+  (day.meals || []).forEach(m => {
+    const key = slotMap[m.slot] || 'lunch';
+    if (MEALS[key]) {
+      MEALS[key].items.push({
+        id: Date.now() + Math.floor(Math.random() * 10000),
+        name: `${m.items} (${m.slot})`,
+        qty: 1,
+        unit: 'meal',
+        grams: 100,
+        cal: Number(m.cal) || 0,
+        protein: Number(m.protein) || 0,
+        iron: 2,
+        calcium: 80,
+        vitC: 10,
+        folate: 40,
+        fiber: Number(m.fiber) || 0
+      });
+      added++;
+    }
+  });
+  renderMeals();
+  scheduleSync();
+  notify(`📥 Added ${added} meals from ${day.day} to your Nutrition Log!`);
+}
+
+async function sendDietMessage() {
+  const inp = N('dp-followup');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = '';
+  dpState.messages.push({ role: 'user', content: txt });
+  renderDietChat();
+
+  const t = DIET_CHAT_I18N[dpState.lang || 'english'];
   N('dp-load-txt').textContent = t.loading;
   N('dp-load').classList.add('show');
   try {
@@ -2321,80 +2421,44 @@ async function callDietChatApi() {
       body: JSON.stringify({
         language: dpState.lang,
         profile: getDietProfilePayload(),
-        goal: dpState.goal,
-        budget: dpState.budget,
-        reason: dpState.reason,
-        months: dpState.months,
-        dietType: dpState.dietType,
-        customPrefs: dpState.customPrefs,
-        messages: dpState.messages
+        messages: dpState.messages,
+        currentPlan: dpState.currentPlan
       })
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || 'Failed to get diet plan');
+    if (!res.ok) throw new Error(data.error || 'Failed to get response');
+
+    if (data.reply) {
+      dpState.messages.push({ role: 'assistant', content: String(data.reply) });
+      renderDietChat();
     }
-    const reply = data.reply || data.message || data.plan || data.text || 'No response received.';
-    dpState.messages.push({ role: 'assistant', content: String(reply) });
-    renderDietChat();
-    N('dp-fup-row').style.display = 'flex';
-    N('dp-followup').placeholder = t.fupPh;
+    if (data.weeklyPlan) {
+      dpState.currentPlan = data.weeklyPlan;
+      renderWeeklyPlanView();
+    }
+    if (data.applied) {
+      applyWeeklyPlan();
+    } else if (data.askToApply && dpState.currentPlan) {
+      N('dp-apply-txt').textContent = t.applyAsk;
+      N('dp-apply-bar').style.display = 'block';
+    }
   } catch (err) {
-    dpState.messages.push({ role: 'assistant', content: `⚠️ ${err.message || 'Unable to connect to diet planner.'}` });
+    dpState.messages.push({ role: 'assistant', content: `⚠️ ${err.message || 'Unable to connect to AI planner.'}` });
     renderDietChat();
   } finally {
     N('dp-load').classList.remove('show');
   }
 }
 
-async function submitDietPlan() {
-  const t = DIET_I18N[dpState.lang || 'english'];
-  const budgetVal = Number(N('dp-budget').value);
-  const reasonVal = N('dp-reason').value.trim();
-  const monthsVal = Number(N('dp-months').value);
-  if (!budgetVal || budgetVal <= 0) { notify(`⚠️ ${t.errBudget}`); return; }
-  if (!reasonVal) { notify(`⚠️ ${t.errReason}`); return; }
-  if (!monthsVal || monthsVal < 2) { notify(`⚠️ ${t.errMonths}`); return; }
-
-  dpState.goal = N('dp-goal').value;
-  dpState.budget = budgetVal;
-  dpState.reason = reasonVal;
-  dpState.months = monthsVal;
-  dpState.dietType = N('dp-diet-type') ? N('dp-diet-type').value : 'nonveg';
-  dpState.customPrefs = N('dp-prefs') ? N('dp-prefs').value.trim() : '';
-  dpState.messages = [
-    { role: 'user', content: `Goal: ${dpState.goal} | Budget: ₹${dpState.budget}/day | Duration: ${dpState.months} months | Diet: ${dpState.dietType}${dpState.customPrefs ? ' | Preferences: ' + dpState.customPrefs : ''} | Reason: ${dpState.reason}` }
-  ];
-
-  N('dp-form').style.display = 'none';
-  N('dp-chat-wrap').style.display = 'block';
-  N('dp-fup-row').style.display = 'none';
-  renderDietChat();
-  await callDietChatApi();
-}
-
-async function sendDietFollowup() {
-  const inp = N('dp-followup');
-  const txt = inp.value.trim();
-  if (!txt) return;
-  inp.value = '';
-  dpState.messages.push({ role: 'user', content: txt });
-  renderDietChat();
-  await callDietChatApi();
-}
-
-function customizeDietPlan() {
-  N('dp-chat-wrap').style.display = 'none';
-  renderDietForm();
-}
-
 function resetDietPlanner() {
   dpState.messages = [];
-  dpState.budget = '';
-  dpState.reason = '';
-  dpState.customPrefs = '';
-  N('dp-chat-wrap').style.display = 'none';
-  renderDietForm();
+  dpState.currentPlan = null;
+  dpState.applied = false;
+  localStorage.removeItem('bc_weekly_plan');
+  N('dp-apply-bar').style.display = 'none';
+  N('dp-weekly-view').style.display = 'none';
+  N('dp-log-today-btn').style.display = 'none';
+  selectDietLang(dpState.lang || 'english');
 }
 
 // Close food suggestions on outside click
