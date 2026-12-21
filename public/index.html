@@ -896,6 +896,7 @@ try {
 let sessionUser = null;
 let pendingSignupEmail = '';
 let pendingResetEmail = '';
+let isPasswordRecovery = false;
 
 // Auth Functions
 function toggleAuthView(view) {
@@ -977,6 +978,7 @@ async function doVerifySignupOtp() {
   try {
     showAuthError('', 'signup-otp');
     if(!supabaseClient) { alert('Application failed to load properly.'); return; }
+    if (!pendingSignupEmail) { showAuthError('⚠️ Session expired. Please sign up again.', 'signup-otp'); return; }
     const token = (N('signup-otp-code')?.value || '').trim();
     if (!token) { showAuthError('⚠️ Enter the OTP code from your email', 'signup-otp'); return; }
     const { data, error } = await supabaseClient.auth.verifyOtp({
@@ -986,6 +988,7 @@ async function doVerifySignupOtp() {
     });
     if (error) throw error;
     if (data?.session) {
+      pendingSignupEmail = '';
       notify('✅ Email verified!');
     }
   } catch(e) {
@@ -996,7 +999,8 @@ async function doVerifySignupOtp() {
 async function doResendSignupOtp() {
   try {
     showAuthError('', 'signup-otp');
-    if (!pendingSignupEmail) return;
+    if(!supabaseClient) { alert('Application failed to load properly.'); return; }
+    if (!pendingSignupEmail) { showAuthError('⚠️ Please sign up again to resend OTP.', 'signup-otp'); return; }
     const { error } = await supabaseClient.auth.resend({
       type: 'signup',
       email: pendingSignupEmail
@@ -1023,6 +1027,7 @@ async function doGoogleLogin() {
 async function doResetPassword() {
   try {
     showAuthError('', 'reset');
+    if(!supabaseClient) { alert('Application failed to load properly.'); return; }
     const email = N('reset-email').value.trim();
     if (!email) { showAuthError('⚠️ Enter your email', 'reset'); return; }
     const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
@@ -1044,18 +1049,22 @@ async function doVerifyResetOtp() {
   try {
     showAuthError('', 'reset');
     N('auth-error-reset').style.color = '#d32f2f';
+    if(!supabaseClient) { alert('Application failed to load properly.'); return; }
     const email = pendingResetEmail || N('reset-email').value.trim();
     const token = (N('reset-otp-code')?.value || '').trim();
     if (!email || !token) { showAuthError('⚠️ Enter your email and OTP code', 'reset'); return; }
-    const { error } = await supabaseClient.auth.verifyOtp({
+    isPasswordRecovery = true;
+    const { data, error } = await supabaseClient.auth.verifyOtp({
       email,
       token,
       type: 'recovery'
     });
-    if (error) throw error;
+    if (error) { isPasswordRecovery = false; throw error; }
+    sessionUser = data?.user || data?.session?.user || sessionUser;
     toggleAuthView('update-pw');
     notify('🔐 OTP verified! Enter your new password.');
   } catch(e) {
+    isPasswordRecovery = false;
     showAuthError('❌ ' + (e.message || String(e)), 'reset');
   }
 }
@@ -1063,20 +1072,30 @@ async function doVerifyResetOtp() {
 async function doUpdatePassword() {
   try {
     showAuthError('', 'updatepw');
+    if(!supabaseClient) { alert('Application failed to load properly.'); return; }
     const newPassword = N('new-password').value;
     if (!newPassword || newPassword.length < 6) { showAuthError('⚠️ Password must be at least 6 characters', 'updatepw'); return; }
-    const { error } = await supabaseClient.auth.updateUser({ password: newPassword });
+    const { data, error } = await supabaseClient.auth.updateUser({ password: newPassword });
     if (error) throw error;
+    isPasswordRecovery = false;
+    pendingResetEmail = '';
+    sessionUser = data?.user || sessionUser;
     alert("Password updated successfully!");
     N('auth-title').textContent = 'Welcome to BloomCare';
     N('update-pw-view').style.display = 'none';
     N('auth-state').style.display = 'none';
+    await syncFromSupabase();
+    await loadTodayData();
     if (prof) {
-      N('app').style.display = 'block';
+      N('prof-state').style.display = 'none';
       N('p-overlay').style.display = 'none';
+      N('app').style.display = 'block';
+      renderProf();renderMeds();renderMeals();updTimings();
+      renderGlasses();updWater();
     } else {
       N('prof-state').style.display = 'block';
       N('p-overlay').style.display = 'flex';
+      N('app').style.display = 'none';
     }
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'updatepw');
@@ -1275,7 +1294,9 @@ window.onload=async ()=>{
   
   // Listen for auth changes
   supabaseClient.auth.onAuthStateChange(async (event, session) => {
-    if (event === 'PASSWORD_RECOVERY') {
+    if (event === 'PASSWORD_RECOVERY' || isPasswordRecovery) {
+      isPasswordRecovery = true;
+      sessionUser = session?.user || sessionUser;
       N('p-overlay').style.display = 'flex';
       N('auth-state').style.display = 'block';
       toggleAuthView('update-pw');
@@ -1284,7 +1305,7 @@ window.onload=async ()=>{
     
     sessionUser = session?.user || null;
     
-    if (sessionUser && event !== 'PASSWORD_RECOVERY' && N('update-pw-view').style.display !== 'block') {
+    if (sessionUser && N('update-pw-view').style.display !== 'block') {
       N('auth-state').style.display='none';
       await syncFromSupabase();
       await loadTodayData();
