@@ -230,13 +230,13 @@ body { top: 0 !important; position: static !important; }
 
     <!-- SIGNUP OTP VERIFICATION VIEW -->
     <div id="signup-otp-view" style="display:none">
-      <p>Enter the 6-digit OTP sent to <strong id="signup-otp-email-lbl"></strong></p>
+      <p>We sent a confirmation email to <strong id="signup-otp-email-lbl"></strong>. Click the link in your email to verify, or enter the 6-digit OTP below:</p>
       <div id="auth-error-signup-otp" style="color:#d32f2f;font-size:13px;margin-bottom:10px;font-weight:600;display:none;"></div>
-      <label>Verification OTP Code *</label>
+      <label>Verification OTP Code (if shown in email)</label>
       <input type="text" id="signup-otp-code" placeholder="123456" maxlength="8" inputmode="numeric" />
       <button class="btn" onclick="doVerifySignupOtp()" style="margin-top:10px">Verify OTP &amp; Continue</button>
-      <p style="font-size:12.5px; margin-top:12px">Didn't get the code? <a href="#" onclick="doResendSignupOtp()" style="color:var(--rose);text-decoration:none;font-weight:600">Resend OTP</a></p>
-      <p style="font-size:12.5px; margin-top:8px"><a href="#" onclick="toggleAuthView('login')" style="color:var(--muted);text-decoration:none;">← Back to Log In</a></p>
+      <button class="btn sec" onclick="toggleAuthView('login')" style="margin-top:8px">I Clicked the Email Link → Log In</button>
+      <p style="font-size:12.5px; margin-top:12px">Didn't get the email? <a href="#" onclick="doResendSignupOtp()" style="color:var(--rose);text-decoration:none;font-weight:600">Resend Email / OTP</a></p>
     </div>
 
     <!-- RESET PASSWORD VIEW -->
@@ -1037,7 +1037,7 @@ async function doResetPassword() {
     pendingResetEmail = email;
     if (N('reset-otp-box')) N('reset-otp-box').style.display = 'block';
     if (N('reset-otp-code')) N('reset-otp-code').value = '';
-    showAuthError('✅ Reset OTP / link sent! Enter the OTP below or click the email link.', 'reset');
+    showAuthError('✅ Reset email sent! Click the link in your email (or enter the OTP below).', 'reset');
     N('auth-error-reset').style.color = '#2e7d32';
   } catch(e) {
     showAuthError('❌ ' + (e.message || String(e)), 'reset');
