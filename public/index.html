@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>BloomCare 🌸 Women's Health</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#7B3B6E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -290,7 +295,10 @@ body { top: 0 !important; position: static !important; }
       <strong id="hname">BloomCare 🌸</strong>
       <span id="hstatus"></span>
     </div>
-    <div class="av" onclick="editProf()" title="Edit Profile">👤</div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <button id="pwa-install-btn" onclick="installPWA()" style="display:none;background:rgba(255,255,255,.22);border:1.5px solid rgba(255,255,255,.45);color:#fff;padding:6px 11px;border-radius:50px;font-size:11px;font-weight:700;cursor:pointer;">📲 Install App</button>
+      <div class="av" onclick="editProf()" title="Edit Profile">👤</div>
+    </div>
   </div>
 </header>
 
@@ -857,8 +865,8 @@ function getDV(preg){
 // ════════════════════════════════════════
 // SUPABASE SYNC (Offline-First)
 // ════════════════════════════════════════
-const supabaseUrl = 'https://cpycuqwwrymzxejcmgfe.supabase.co';
-const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNweWN1cXd3cnltenhlamNtZ2ZlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAwOTc0MjcsImV4cCI6MjA5NTY3MzQyN30.DUKDM7GAL1yWBvkkHRPPcjrdxb6uZZApD-OWtnGdBdA';
+const supabaseUrl = 'https://kithifnhjqsyogoajyie.supabase.co';
+const supabaseKey = 'sb_publishable_XczZS-atamkNoCwvstb-fA_YZTG6KdK';
 let supabaseClient = null;
 try {
   if (window.supabase) {
@@ -1063,14 +1071,14 @@ async function syncMedicalInfoToSupabase() {
 // Load today's water/meals data from Supabase (Data Hydration)
 async function loadTodayData() {
   if (!sessionUser) return;
-  const td = new Date().toISOString().split('T')[0];
+  const td = localDateStr();
   
   // Hydrate Water
   try {
     const { data: wData } = await supabaseClient.from('water_logs').select('*').eq('user_id', sessionUser.id).eq('date', td).single();
     if (wData) {
       wMl = wData.current_ml;
-      wGoal = wData.goal_ml;
+      wGoal = wData.target_ml ?? wData.goal_ml ?? 2000;
       localStorage.setItem('bc_wg', wGoal);
     } else {
       wMl = 0;
@@ -1120,29 +1128,38 @@ async function syncProfileToSupabase() {
   }
 }
 
-// Background sync for Meals and Water
+// Background sync for Meals and Water (change-based, debounced)
+let _syncTimer = null;
+function scheduleSync() {
+  clearTimeout(_syncTimer);
+  _syncTimer = setTimeout(syncDataToSupabase, 1500);
+}
 async function syncDataToSupabase() {
   if (!prof || !sessionUser) return;
-  const td = new Date().toISOString().split('T')[0];
-  
-  await supabaseClient.from('water_logs').upsert({
-    user_id: sessionUser.id,
-    date: td,
-    current_ml: typeof wMl !== 'undefined' ? wMl : 0,
-    goal_ml: typeof wGoal !== 'undefined' ? wGoal : 2000
-  }, { onConflict: 'user_id,date' });
+  try {
+    const td = localDateStr();
 
-  for (const key of Object.keys(MEALS)) {
-    await supabaseClient.from('meal_logs').upsert({
+    const { error: wErr } = await supabaseClient.from('water_logs').upsert({
       user_id: sessionUser.id,
       date: td,
-      meal_type: MEALS[key].name,
-      items: JSON.stringify(MEALS[key].items)
-    }, { onConflict: 'user_id,date,meal_type' });
+      current_ml: typeof wMl !== 'undefined' ? wMl : 0,
+      target_ml: typeof wGoal !== 'undefined' ? wGoal : 2000
+    }, { onConflict: 'user_id,date' });
+    if (wErr) console.error('Water sync error:', wErr);
+
+    for (const key of Object.keys(MEALS)) {
+      const { error: mErr } = await supabaseClient.from('meal_logs').upsert({
+        user_id: sessionUser.id,
+        date: td,
+        meal_type: MEALS[key].name,
+        items: JSON.stringify(MEALS[key].items)
+      }, { onConflict: 'user_id,date,meal_type' });
+      if (mErr) console.error('Meal sync error:', mErr);
+    }
+  } catch (err) {
+    console.error('Sync failed:', err);
   }
 }
-// Sync every 10 seconds
-setInterval(syncDataToSupabase, 10000);
 
 // ════════════════════════════════════════
 // LOCAL STATE
@@ -1165,7 +1182,7 @@ const MEALS={
 // INIT
 // ════════════════════════════════════════
 window.onload=async ()=>{
-  const td=new Date().toISOString().split('T')[0];
+  const td=localDateStr();
   N('lp').value=td; N('slp').value=td;
   N('hdate').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',month:'long',day:'numeric'});
   
@@ -1211,6 +1228,8 @@ window.onload=async ()=>{
   if(doc){N('dn').value=doc.name||'';N('ds').value=doc.spec||'';N('dp').value=doc.place||'';N('dph').value=doc.phone||'';}
   const conds=JSON.parse(localStorage.getItem('bc_cond')||'[]');
   document.querySelectorAll('.chip').forEach(c=>{if(conds.includes(c.textContent.trim()))c.classList.add('on');});
+  renderRx();
+  meds.forEach(scheduleMedReminders);
   updTimings();
 };
 
@@ -1218,6 +1237,8 @@ window.onload=async ()=>{
 // UTILITIES
 // ════════════════════════════════════════
 function N(id){return document.getElementById(id);}
+function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function localDateStr(d=new Date()){return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function ST(id){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.sec').forEach(s=>s.classList.remove('active'));
@@ -1272,16 +1293,16 @@ function renderProf(){
   else if(bmi<30){bc='Overweight';bb='warn';bc2='#F4A742';}
   else{bc='Obese';bb='danger';bc2='#E8608A';}
   N('pview').innerHTML=`
-    <div class="pstat"><div class="pico">👤</div><div><div class="plbl">Name</div><div class="pval">${prof.name}</div></div></div>
+    <div class="pstat"><div class="pico">👤</div><div><div class="plbl">Name</div><div class="pval">${escapeHtml(prof.name)}</div></div></div>
     <div class="row" style="gap:8px">
-      <div class="pstat"><div class="pico">🎂</div><div><div class="plbl">Age</div><div class="pval">${prof.age} yrs</div></div></div>
-      <div class="pstat"><div class="pico">🩸</div><div><div class="plbl">Blood</div><div class="pval">${prof.blood||'—'}</div></div></div>
+      <div class="pstat"><div class="pico">🎂</div><div><div class="plbl">Age</div><div class="pval">${escapeHtml(prof.age)} yrs</div></div></div>
+      <div class="pstat"><div class="pico">🩸</div><div><div class="plbl">Blood</div><div class="pval">${escapeHtml(prof.blood||'—')}</div></div></div>
     </div>
     <div class="row" style="gap:8px">
-      <div class="pstat"><div class="pico">⚖️</div><div><div class="plbl">Weight</div><div class="pval">${prof.weight} kg</div></div></div>
-      <div class="pstat"><div class="pico">📏</div><div><div class="plbl">Height</div><div class="pval">${prof.height} cm</div></div></div>
+      <div class="pstat"><div class="pico">⚖️</div><div><div class="plbl">Weight</div><div class="pval">${escapeHtml(prof.weight)} kg</div></div></div>
+      <div class="pstat"><div class="pico">📏</div><div><div class="plbl">Height</div><div class="pval">${escapeHtml(prof.height)} cm</div></div></div>
     </div>
-    <div class="pstat"><div class="pico">🤰</div><div><div class="plbl">Pregnancy</div><div class="pval">${pStat}</div></div></div>`;
+    <div class="pstat"><div class="pico">🤰</div><div><div class="plbl">Pregnancy</div><div class="pval">${escapeHtml(pStat)}</div></div></div>`;
   const ir=[+(18.5*(prof.height/100)**2).toFixed(0),+(24.9*(prof.height/100)**2).toFixed(0)];
   N('bmiview').innerHTML=`
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:10px">
@@ -1304,7 +1325,7 @@ function saveCond(){
   const conds=Array.from(document.querySelectorAll('.chip.on')).map(c=>c.textContent.trim());
   const oth=N('ocond').value.trim();if(oth)conds.push(oth);
   localStorage.setItem('bc_cond',JSON.stringify(conds));
-  N('condsaved').innerHTML=`<div class="rb safe mt"><b>✅ Saved!</b>${conds.length?conds.join(' · '):'No conditions selected.'}</div>`;
+  N('condsaved').innerHTML=`<div class="rb safe mt"><b>✅ Saved!</b>${conds.length?conds.map(escapeHtml).join(' · '):'No conditions selected.'}</div>`;
   notify('✅ Conditions saved!');
   syncMedicalInfoToSupabase();
 }
@@ -1312,19 +1333,44 @@ function saveDoc(){
   const doc={name:N('dn').value.trim(),spec:N('ds').value.trim(),place:N('dp').value.trim(),phone:N('dph').value.trim()};
   if(!doc.name){notify('⚠️ Enter doctor name');return;}
   localStorage.setItem('bc_doc',JSON.stringify(doc));
-  N('docsaved').innerHTML=`<div class="rb safe mt"><b>✅ Dr. ${doc.name} saved!</b>${doc.spec?doc.spec+' · ':''}${doc.place}<br>📞 ${doc.phone||'No phone added'}</div>`;
+  N('docsaved').innerHTML=`<div class="rb safe mt"><b>✅ Dr. ${escapeHtml(doc.name)} saved!</b>${doc.spec?escapeHtml(doc.spec)+' · ':''}${escapeHtml(doc.place)}<br>📞 ${escapeHtml(doc.phone||'No phone added')}</div>`;
   notify('👨‍⚕️ Doctor info saved!');
   syncMedicalInfoToSupabase();
 }
+function clearRx(){
+  localStorage.removeItem('bc_rx');
+  N('rxout').innerHTML='';
+  N('rxf').value='';
+  notify('🗑️ Prescription removed');
+}
+function renderRx(){
+  const rx=JSON.parse(localStorage.getItem('bc_rx')||'null');
+  if(!rx)return;
+  const delBtn=`<button class="btn sm mt" style="background:#E8608A;color:white;margin-top:8px" onclick="clearRx()">🗑️ Delete</button>`;
+  if(rx.dataUrl){
+    N('rxout').innerHTML=`<div style="margin-top:10px"><div style="font-size:12px;color:var(--mint);font-weight:700;margin-bottom:5px">✅ Saved: ${escapeHtml(rx.name)}</div><img src="${rx.dataUrl}" style="max-width:100%;border-radius:12px;border:1.5px solid var(--border)" /><br>${delBtn}</div>`;
+  } else {
+    N('rxout').innerHTML=`<div class="rb safe mt"><b>✅ File Saved</b>${escapeHtml(rx.name)} · ${(rx.size/1024).toFixed(1)} KB<br>${delBtn}</div>`;
+  }
+}
 function handleRx(e){
   const file=e.target.files[0];if(!file)return;
-  const delBtn = `<button class="btn sm mt" style="background:#E8608A;color:white;margin-top:8px" onclick="N('rxout').innerHTML=''; N('rxf').value=''; notify('🗑️ Prescription removed');">🗑️ Delete</button>`;
   if(file.type.startsWith('image/')){
+    if(file.size>2*1024*1024){notify('⚠️ Image > 2MB cannot be saved locally, previewing only');}
     const r=new FileReader();
-    r.onload=ev=>{N('rxout').innerHTML=`<div style="margin-top:10px"><div style="font-size:12px;color:var(--mint);font-weight:700;margin-bottom:5px">✅ Uploaded: ${file.name}</div><img src="${ev.target.result}" style="max-width:100%;border-radius:12px;border:1.5px solid var(--border)" /><br>${delBtn}</div>`;};
+    r.onload=ev=>{
+      const rx={name:file.name,size:file.size,dataUrl:file.size<=2*1024*1024?ev.target.result:null};
+      try{localStorage.setItem('bc_rx',JSON.stringify(rx));}catch(err){console.error('Rx save error:',err);}
+      if(rx.dataUrl){renderRx();}
+      else{
+        const delBtn=`<button class="btn sm mt" style="background:#E8608A;color:white;margin-top:8px" onclick="clearRx()">🗑️ Delete</button>`;
+        N('rxout').innerHTML=`<div style="margin-top:10px"><div style="font-size:12px;color:var(--mint);font-weight:700;margin-bottom:5px">✅ Uploaded: ${escapeHtml(file.name)}</div><img src="${ev.target.result}" style="max-width:100%;border-radius:12px;border:1.5px solid var(--border)" /><br>${delBtn}</div>`;
+      }
+    };
     r.readAsDataURL(file);
   } else {
-    N('rxout').innerHTML=`<div class="rb safe mt"><b>✅ File Uploaded</b>${file.name} · ${(file.size/1024).toFixed(1)} KB<br>${delBtn}</div>`;
+    try{localStorage.setItem('bc_rx',JSON.stringify({name:file.name,size:file.size,dataUrl:null}));}catch(err){console.error('Rx save error:',err);}
+    renderRx();
   }
   notify('📋 Prescription uploaded!');
 }
@@ -1431,7 +1477,7 @@ function setWGoal(){
   wGoal=man||(wt?Math.round(wt*33):2000);
   localStorage.setItem('bc_wg',wGoal);wMl=0;
   N('wglbl').textContent=wGoal;N('wcard').style.display='block';
-  renderGlasses();updWater();notify('💧 Goal set to '+wGoal+'ml!');
+  renderGlasses();updWater();scheduleSync();notify('💧 Goal set to '+wGoal+'ml!');
 }
 function renderGlasses(){
   const wrap=N('gwrap');wrap.innerHTML='';
@@ -1449,9 +1495,9 @@ function renderGlasses(){
     wrap.appendChild(g);
   }
 }
-function addW(ml){wMl=Math.min(wMl+ml,wGoal*1.5);renderGlasses();updWater();}
+function addW(ml){wMl=Math.min(wMl+ml,wGoal*1.5);renderGlasses();updWater();scheduleSync();}
 function addWCus(){const v=+N('wcus').value;if(!v||v<=0){notify('⚠️ Enter valid ml');return;}addW(v);N('wcus').value='';}
-function resetW(){wMl=0;renderGlasses();updWater();notify('🔄 Day reset!');}
+function resetW(){wMl=0;renderGlasses();updWater();scheduleSync();notify('🔄 Day reset!');}
 function updWater(){
   const gl=Math.round(wMl/250*10)/10;
   N('wml').textContent=wMl;N('wgl').textContent=gl;
@@ -1491,6 +1537,21 @@ function getTimes(){
   for(let i=0;i<count;i++){const el=N(`mt${i}`);if(el)times.push({label:TL[i],time:el.value});}
   return times;
 }
+function scheduleMedReminders(med){
+  if(!med||!Array.isArray(med.times))return;
+  med.times.forEach(t=>{
+    if(!t.time)return;
+    const[h,m]=t.time.split(':').map(Number);
+    const alarm=new Date();alarm.setHours(h,m,0,0);
+    if(alarm<=new Date())alarm.setDate(alarm.getDate()+1);
+    setTimeout(()=>{
+      notify(`💊 Time for ${med.name}!`);
+      if('Notification' in window && Notification.permission==='granted'){
+        new Notification('BloomCare 💊',{body:`Time for ${med.name} (${t.label})`});
+      }
+    },alarm-new Date());
+  });
+}
 function addMed(){
   const name=N('mn').value.trim();if(!name){notify('⚠️ Enter medicine name');return;}
   const freq=N('mfreq').value;
@@ -1501,14 +1562,8 @@ function addMed(){
   N('mn').value='';N('mdoc').value='';N('mplace').value='';N('mnote').value='';
   renderMeds();notify(`💊 ${name} added!`);
   syncMedicalInfoToSupabase();
-  // Schedule notifications
-  times.forEach(t=>{
-    const[h,m]=t.time.split(':').map(Number);
-    const alarm=new Date();alarm.setHours(h,m,0,0);
-    if(alarm<=new Date())alarm.setDate(alarm.getDate()+1);
-    setTimeout(()=>notify(`💊 Time for ${name}!`),alarm-new Date());
-  });
-  if('Notification' in window)Notification.requestPermission();
+  scheduleMedReminders(med);
+  if('Notification' in window && Notification.permission==='default')Notification.requestPermission();
 }
 function delMed(id){meds=meds.filter(m=>m.id!==id);localStorage.setItem('bc_meds',JSON.stringify(meds));renderMeds();notify('🗑️ Removed'); syncMedicalInfoToSupabase();}
 function renderMeds(){
@@ -1521,11 +1576,11 @@ function renderMeds(){
     return`<div class="med-item">
       <div class="med-ico">💊</div>
       <div class="med-info">
-        <div class="med-name">${m.name}</div>
-        <div class="med-sub">${m.freq}${m.doc?' · Dr. '+m.doc:''}${m.place?' · '+m.place:''}${m.notes?' · '+m.notes:''}</div>
+        <div class="med-name">${escapeHtml(m.name)}</div>
+        <div class="med-sub">${escapeHtml(m.freq)}${m.doc?' · Dr. '+escapeHtml(m.doc):''}${m.place?' · '+escapeHtml(m.place):''}${m.notes?' · '+escapeHtml(m.notes):''}</div>
         <div class="tpills">${pills}</div>
       </div>
-      <button class="mdel" onclick="delMed(${m.id})">✕</button>
+      <button class="mdel" onclick="delMed(${Number(m.id)})">✕</button>
     </div>`;
   }).join('');
 }
@@ -1631,8 +1686,8 @@ async function doFSearch(){
 function renderSuggBox(matches, box, isSearchingGlobal) {
   let html = matches.map(f=>{
     const d=FDB[f];
-    return`<div class="fsi" onclick="selFood('${f.replace(/'/g,"\\'")}')">
-      ${f}<small>🔥${d[0]}kcal · 🥩${d[1]}g protein · 🩸${d[2]}mg iron per 100g</small>
+    return`<div class="fsi" data-food="${escapeHtml(f)}" onclick="selFood(this.dataset.food)">
+      ${escapeHtml(f)}<small>🔥${d[0]}kcal · 🥩${d[1]}g protein · 🩸${d[2]}mg iron per 100g</small>
     </div>`;
   }).join('');
   
@@ -1653,7 +1708,7 @@ function updPreview(){
   if(!d) return;
   const qty=+N('fqty').value||0, unit=N('funit').value, grams=toG(qty,unit), f=grams/100;
   N('fprev').innerHTML=`<div class="rb info">
-    <b>📊 ${selFoodName} — ${qty} ${unit} (${grams.toFixed(0)}g)</b>
+    <b>📊 ${escapeHtml(selFoodName)} — ${qty} ${escapeHtml(unit)} (${grams.toFixed(0)}g)</b>
     🔥 ${(d[0]*f).toFixed(1)} kcal &nbsp;·&nbsp; 🥩 ${(d[1]*f).toFixed(1)}g protein &nbsp;·&nbsp; 🩸 ${(d[2]*f).toFixed(2)}mg iron<br>
     🦴 ${(d[3]*f).toFixed(0)}mg calcium &nbsp;·&nbsp; 🍊 ${(d[4]*f).toFixed(1)}mg Vit C &nbsp;·&nbsp; 🟢 ${(d[5]*f).toFixed(0)}mcg folate &nbsp;·&nbsp; 🌾 ${(d[6]*f).toFixed(1)}g fiber
   </div>`;
@@ -1675,16 +1730,16 @@ function addFoodItem(){
   const qty=+N('fqty').value||100,unit=N('funit').value,meal=N('msel').value;
   const grams=toG(qty,unit);
   const item=makeItem(selFoodName,grams,FDB[selFoodName]);
-  MEALS[meal].items.push(item);renderMeals();
+  MEALS[meal].items.push(item);renderMeals();scheduleSync();
   notify(`✅ ${selFoodName} added (${item.cal}kcal)`);
   N('fsrch').value='';selFoodName=null;N('fprev').style.display='none';
 }
 function qAdd(name,grams){
   const d=FDB[name];if(!d)return;
-  MEALS[N('msel').value].items.push(makeItem(name,grams,d));renderMeals();notify(`✅ ${name} added`);
+  MEALS[N('msel').value].items.push(makeItem(name,grams,d));renderMeals();scheduleSync();notify(`✅ ${name} added`);
 }
-function removeFood(meal,id){MEALS[meal].items=MEALS[meal].items.filter(i=>i.id!==id);renderMeals();}
-function clearMeals(){Object.keys(MEALS).forEach(k=>MEALS[k].items=[]);renderMeals();notify('🔄 Meal log cleared');}
+function removeFood(meal,id){MEALS[meal].items=MEALS[meal].items.filter(i=>i.id!==id);renderMeals();scheduleSync();}
+function clearMeals(){Object.keys(MEALS).forEach(k=>MEALS[k].items=[]);renderMeals();scheduleSync();notify('🔄 Meal log cleared');}
 
 function mealTot(items){
   return items.reduce(function(a,i){
@@ -1702,8 +1757,8 @@ function renderMeals(){
     Object.keys(allTot).forEach(k=>allTot[k]+=tot[k]);
     const rows=meal.items.map(item=>`
       <div class="fi">
-        <div><div class="fi-n">${item.name}</div><div class="fi-d">${item.grams}g · 🥩${item.protein}g · 🩸${item.iron}mg · 🦴${item.calcium}mg calcium</div></div>
-        <div style="display:flex;align-items:center"><div class="fi-c">${item.cal}kcal</div><button class="fidel" onclick="removeFood('${key}',${item.id})">✕</button></div>
+        <div><div class="fi-n">${escapeHtml(item.name)}</div><div class="fi-d">${item.grams}g · 🥩${item.protein}g · 🩸${item.iron}mg · 🦴${item.calcium}mg calcium</div></div>
+        <div style="display:flex;align-items:center"><div class="fi-c">${item.cal}kcal</div><button class="fidel" onclick="removeFood('${key}',${Number(item.id)})">✕</button></div>
       </div>`).join('');
     return`<div class="card">
       <div class="meal-hdr" onclick="this.nextElementSibling.classList.toggle('open')">
@@ -1770,7 +1825,7 @@ async function aiLookup(){
       const nt = {cal: d[0], protein: d[1], iron: d[2], calcium: d[3], vitC: d[4], folate: d[5], fiber: d[6]};
       window._cfData={name:mappedName,nt};
       N('cfres').innerHTML=`<div class="rb safe mt">
-        <b>✅ Found: ${mappedName} (per 100g)</b>
+        <b>✅ Found: ${escapeHtml(mappedName)} (per 100g)</b>
         🔥 ${nt.cal} kcal · 🥩 ${nt.protein}g protein · 🩸 ${nt.iron}mg iron<br>
         🦴 ${nt.calcium}mg calcium · 🍊 ${nt.vitC}mg Vit C · 🟢 ${nt.folate}mcg folate · 🌾 ${nt.fiber}g fiber
         <div class="row" style="margin-top:10px;gap:8px">
@@ -1804,7 +1859,7 @@ function addAIFood(){
     cal:+(d.nt.cal*f).toFixed(1),protein:+(d.nt.protein*f).toFixed(1),
     iron:+(d.nt.iron*f).toFixed(2),calcium:+(d.nt.calcium*f).toFixed(0),
     vitC:+(d.nt.vitC*f).toFixed(1),folate:+(d.nt.folate*f).toFixed(0),fiber:+(d.nt.fiber*f).toFixed(1)};
-  MEALS[meal].items.push(item);renderMeals();notify(`✅ ${d.name} added (${item.cal}kcal)`);
+  MEALS[meal].items.push(item);renderMeals();scheduleSync();notify(`✅ ${d.name} added (${item.cal}kcal)`);
 }
 function addManualFood(){
   const fname=N('cfname').value.trim()||'Custom Food',meal=N('msel').value;
@@ -1813,11 +1868,45 @@ function addManualFood(){
   const item={id:Date.now(),name:fname,qty,unit:'g',grams:qty,
     cal:+(v[0]*f).toFixed(1),protein:+(v[1]*f).toFixed(1),iron:+(v[2]*f).toFixed(2),
     calcium:+(v[3]*f).toFixed(0),vitC:+(v[4]*f).toFixed(1),folate:+(v[5]*f).toFixed(0),fiber:+(v[6]*f).toFixed(1)};
-  MEALS[meal].items.push(item);renderMeals();notify(`✅ ${fname} added`);
+  MEALS[meal].items.push(item);renderMeals();scheduleSync();notify(`✅ ${fname} added`);
 }
 
 // Close food suggestions on outside click
 document.addEventListener('click',e=>{if(!e.target.closest('.fsw'))N('fsugg').style.display='none';});
+
+// ════════════════════════════════════════
+// PWA INSTALL & SERVICE WORKER
+// ════════════════════════════════════════
+let _deferredPrompt = null;
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(err => console.error('SW registration failed:', err));
+  });
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _deferredPrompt = e;
+  const btn = N('pwa-install-btn');
+  if (btn) btn.style.display = 'inline-block';
+});
+window.addEventListener('appinstalled', () => {
+  _deferredPrompt = null;
+  const btn = N('pwa-install-btn');
+  if (btn) btn.style.display = 'none';
+  notify('✅ BloomCare installed as an app!');
+});
+async function installPWA() {
+  if (_deferredPrompt) {
+    _deferredPrompt.prompt();
+    const { outcome } = await _deferredPrompt.userChoice;
+    if (outcome === 'accepted') notify('📲 Installing BloomCare...');
+    _deferredPrompt = null;
+    const btn = N('pwa-install-btn');
+    if (btn) btn.style.display = 'none';
+  } else {
+    alert('To install BloomCare as an app:\n• On Android/Chrome: tap browser menu (⋮) → "Install app"\n• On iPhone/Safari: tap Share (⬆️) → "Add to Home Screen"');
+  }
+}
 </script>
 <!-- Google Translate -->
 <script type="text/javascript">
