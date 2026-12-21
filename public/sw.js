@@ -3,7 +3,9 @@ const ASSETS = [
   '/index.html',
   '/manifest.json',
   '/icon-192.png',
-  '/icon-512.png'
+  '/icon-512.png',
+  '/bloomcare-care.js',
+  '/bloomcare-wellness.js'
 ];
 
 self.addEventListener('install', (event) => {

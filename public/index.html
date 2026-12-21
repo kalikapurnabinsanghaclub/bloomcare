@@ -371,6 +371,9 @@ body { top: 0 !important; position: static !important; }
     <div class="ct">📊 BMI Analysis</div>
     <div id="bmiview"></div>
   </div>
+  <div id="bc-wellness-box"></div>
+  <div id="bc-weight-box"></div>
+  <div id="bc-privacy-box"></div>
 </div>
 
 <!-- ── 2. MEDICAL ── -->
@@ -423,6 +426,13 @@ body { top: 0 !important; position: static !important; }
     </div>
     <div id="rxout"></div>
   </div>
+  <div id="bc-doc-emergency-box"></div>
+  <div id="bc-labs-box"></div>
+  <div class="card">
+    <div class="ct">🖨️ Doctor Visit Summary</div>
+    <p class="hint" style="margin-bottom:10px">Generate a clean printable summary of your profile, BMI, conditions, labs, medicines &amp; today's nutrition.</p>
+    <button class="btn" onclick="window.BloomCareWellness?.printDoctorReport(prof, meds, MEALS, { wMl, wGoal })">🖨️ Print / Save Doctor Report</button>
+  </div>
 </div>
 
 <!-- ── 3. PERIOD ── -->
@@ -459,6 +469,9 @@ body { top: 0 !important; position: static !important; }
     </div>
     <div class="rb info mt" id="pnxt"></div>
   </div>
+  <div id="bc-symptoms-box"></div>
+  <div id="bc-breathing-box"></div>
+  <div id="bc-maternity-box"></div>
 </div>
 
 <!-- ── 4. SAFE DAYS ── -->
@@ -545,6 +558,7 @@ body { top: 0 !important; position: static !important; }
     <div class="ct">📋 My Medicines <span class="badge" id="mcount">0</span></div>
     <div id="mlist"><p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p></div>
   </div>
+  <div id="bc-med-taken-box"></div>
 </div>
 
 <!-- ── 7. NUTRITION ── -->
@@ -1205,6 +1219,18 @@ async function syncFromSupabase() {
       localStorage.setItem('bc_meds', mInfo.medicines);
       meds = JSON.parse(mInfo.medicines);
     }
+    if (mInfo.weekly_plan) {
+      try {
+        const planStr = typeof mInfo.weekly_plan === 'string' ? mInfo.weekly_plan : JSON.stringify(mInfo.weekly_plan);
+        localStorage.setItem('bc_weekly_plan', planStr);
+        if (typeof dpState !== 'undefined') {
+          dpState.currentPlan = JSON.parse(planStr);
+          dpState.applied = Boolean(dpState.currentPlan);
+        }
+      } catch (e) {
+        console.error('Weekly plan parse error:', e);
+      }
+    }
   } else {
     // If medical info does not exist in Supabase but we have it in localStorage, sync it up!
     const localCond = localStorage.getItem('bc_cond');
@@ -1232,6 +1258,15 @@ async function syncMedicalInfoToSupabase() {
   });
   if (error) {
     console.error('Supabase medical info sync error:', error);
+  }
+  const weeklyPlanRaw = localStorage.getItem('bc_weekly_plan');
+  if (weeklyPlanRaw) {
+    try {
+      await supabaseClient.from('medical_info').update({
+        weekly_plan: weeklyPlanRaw,
+        updated_at: new Date().toISOString()
+      }).eq('user_id', sessionUser.id);
+    } catch (_) {}
   }
 }
 
@@ -1408,6 +1443,8 @@ window.onload=async ()=>{
   document.querySelectorAll('.chip').forEach(c=>{if(conds.includes(c.textContent.trim()))c.classList.add('on');});
   renderRx();
   meds.forEach(scheduleMedReminders);
+  renderCareModules();
+  renderWellnessModules();
   updTimings();
 };
 
@@ -1505,7 +1542,34 @@ function renderProf(){
         '<b>⚠️ Obese</b>Consult a doctor for a personalized plan.'}
       <br><small>Ideal weight for your height: <b>${ir[0]}–${ir[1]} kg</b></small>
     </div>`;
+  renderWellnessModules();
+  window.BloomCareCare?.renderMaternityCare('bc-maternity-box', prof);
 }
+
+function getWellnessState(){
+  const lpVal=(N('lp')&&N('lp').value)||localStorage.getItem('bc_lp')||'';
+  return {prof,wMl,wGoal,meals:MEALS,meds,lastPeriod:lpVal};
+}
+function renderWellnessModules(){
+  const w=window.BloomCareWellness;
+  if(!w)return;
+  w.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+  w.renderWeightChart('bc-weight-box',prof);
+  w.renderMedTakenChecklist('bc-med-taken-box',meds);
+  w.renderDoctorEmergencyCard('bc-doc-emergency-box');
+  w.initPrivacyPin('bc-privacy-box');
+}
+function renderCareModules(){
+  const c=window.BloomCareCare;
+  if(!c)return;
+  c.renderSymptomTracker('bc-symptoms-box');
+  c.renderBreathingTimer('bc-breathing-box');
+  c.renderLabTracker('bc-labs-box');
+  c.renderMaternityCare('bc-maternity-box',prof);
+}
+window.onBloomCareWellnessChange=function(){
+  window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+};
 
 // ════════════════════════════════════════
 // MEDICAL
@@ -1525,6 +1589,7 @@ function saveDoc(){
   N('docsaved').innerHTML=`<div class="rb safe mt"><b>✅ Dr. ${escapeHtml(doc.name)} saved!</b>${doc.spec?escapeHtml(doc.spec)+' · ':''}${escapeHtml(doc.place)}<br>📞 ${escapeHtml(doc.phone||'No phone added')}</div>`;
   notify('👨‍⚕️ Doctor info saved!');
   syncMedicalInfoToSupabase();
+  window.BloomCareWellness?.renderDoctorEmergencyCard('bc-doc-emergency-box');
 }
 function clearRx(){
   localStorage.removeItem('bc_rx');
@@ -1695,6 +1760,7 @@ function updWater(){
   if(wMl>=wGoal){st.className='rb safe';st.innerHTML=`<b>🎉 Goal Reached! (${pct}%)</b>Amazing! You're perfectly hydrated today. 💙`;}
   else if(pct>=60){st.className='rb info';st.innerHTML=`<b>💧 ${pct}% of goal</b>Great progress! ${wGoal-wMl}ml more to reach your goal.`;}
   else{st.className='rb warn';st.innerHTML=`<b>⚠️ Only ${pct}% — Drink more!</b>You need ${wGoal-wMl}ml more today. One glass every 2 hours helps!`;}
+  window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
 }
 
 // ════════════════════════════════════════
@@ -1757,7 +1823,12 @@ function addMed(){
 function delMed(id){meds=meds.filter(m=>m.id!==id);localStorage.setItem('bc_meds',JSON.stringify(meds));renderMeds();notify('🗑️ Removed'); syncMedicalInfoToSupabase();}
 function renderMeds(){
   N('mcount').textContent=meds.length;
-  if(!meds.length){N('mlist').innerHTML='<p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p>';return;}
+  if(!meds.length){
+    N('mlist').innerHTML='<p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p>';
+    window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
+    window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+    return;
+  }
   N('mlist').innerHTML=meds.map(m=>{
     const pills=m.times.length
       ?m.times.map(t=>`<span class="tpill">⏰ ${t.label} ${fmtT(t.time)}</span>`).join('')
@@ -1772,6 +1843,8 @@ function renderMeds(){
       <button class="mdel" onclick="delMed(${Number(m.id)})">✕</button>
     </div>`;
   }).join('');
+  window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
+  window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
 }
 
 // ════════════════════════════════════════
@@ -2060,7 +2133,7 @@ function renderMeals(){
     </div>`;
   }).join('');
   const ntEl=N('ntot'),nbEl=N('nbcard'),clEl=N('clrbtn');
-  if(!any){ntEl.style.display='none';nbEl.style.display='none';clEl.style.display='none';return;}
+  if(!any){ntEl.style.display='none';nbEl.style.display='none';clEl.style.display='none';window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());return;}
   ntEl.style.display='block';nbEl.style.display='block';clEl.style.display='block';
   N('ntcal').innerHTML=`${Math.round(allTot.cal)} <small style="font-size:14px;opacity:.75">kcal</small>`;
   N('ntpro').textContent=allTot.protein.toFixed(1)+'g';
@@ -2081,6 +2154,7 @@ function renderMeals(){
         <div class="nbg"><div class="nbf" style="width:${pct}%;background:${NCLRS[k]}"></div></div>
       </div>`;
     }).join('')}`;
+  window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
 }
 
 // ════════════════════════════════════════
@@ -2511,5 +2585,7 @@ function doTranslate(lang) {
 }
 </script>
 <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+<script src="/bloomcare-care.js"></script>
+<script src="/bloomcare-wellness.js"></script>
 </body>
 </html>
