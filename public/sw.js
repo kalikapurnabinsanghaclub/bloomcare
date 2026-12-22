@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bloomcare-v2';
+const CACHE_NAME = 'bloomcare-v3';
 const ASSETS = [
   '/index.html',
   '/manifest.json',
@@ -9,6 +9,7 @@ const ASSETS = [
   '/bloomcare-reminders.js',
   '/bloomcare-records.js',
   '/bloomcare-i18n.js',
+  '/bloomcare-swipe.js',
   '/privacy.html'
 ];
 
