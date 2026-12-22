@@ -6,6 +6,49 @@ const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'] as const;
 const FALLBACK_MESSAGE = 'AI extraction unavailable — please fill fields manually.';
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
 
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const RATE_LIMIT_MAX_REQUESTS = 10;
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000; // prune at most every 10 minutes
+const rateLimitStore = new Map<string, number[]>();
+let lastPruneAt = Date.now();
+
+function pruneRateLimitStore(now: number) {
+  if (now - lastPruneAt < PRUNE_INTERVAL_MS) return;
+  lastPruneAt = now;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  for (const [key, timestamps] of rateLimitStore) {
+    const active = timestamps.filter((t) => t > cutoff);
+    if (active.length === 0) {
+      rateLimitStore.delete(key);
+    } else if (active.length !== timestamps.length) {
+      rateLimitStore.set(key, active);
+    }
+  }
+}
+
+function checkRateLimit(
+  key: string
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const now = Date.now();
+  pruneRateLimitStore(now);
+
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const active = (rateLimitStore.get(key) ?? []).filter((t) => t > cutoff);
+
+  if (active.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((active[0] + RATE_LIMIT_WINDOW_MS - now) / 1000)
+    );
+    rateLimitStore.set(key, active);
+    return { allowed: false, retryAfterSec };
+  }
+
+  active.push(now);
+  rateLimitStore.set(key, active);
+  return { allowed: true };
+}
+
 type RecordType = 'lab' | 'prescription' | 'visit' | 'other';
 type Confidence = 'high' | 'medium' | 'low';
 
@@ -48,12 +91,12 @@ function extractBearerToken(req: NextRequest): string | null {
   return match ? match[1].trim() : null;
 }
 
-async function verifySupabaseUser(token: string): Promise<boolean> {
+async function verifySupabaseUser(token: string): Promise<string | null> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, '');
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
 
   if (!supabaseUrl || !supabaseKey) {
-    return false;
+    return null;
   }
 
   try {
@@ -67,11 +110,11 @@ async function verifySupabaseUser(token: string): Promise<boolean> {
       signal: AbortSignal.timeout(8000),
     });
 
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const user = await res.json().catch(() => null);
-    return typeof user?.id === 'string' && user.id.length > 0;
+    return typeof user?.id === 'string' && user.id.length > 0 ? user.id : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -266,9 +309,24 @@ export async function POST(req: NextRequest) {
     return jsonResponse({ error: 'Authentication required' }, 401);
   }
 
-  const isAuthenticated = await verifySupabaseUser(token);
-  if (!isAuthenticated) {
+  const userId = await verifySupabaseUser(token);
+  if (!userId) {
     return jsonResponse({ error: 'Invalid or expired authentication token' }, 401);
+  }
+
+  // Enforce per-user sliding-window rate limit (10 scans/hour)
+  const rateLimit = checkRateLimit(userId);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Daily/hourly scan limit reached. Please try again later.' },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE_HEADERS,
+          'Retry-After': String(rateLimit.retryAfterSec),
+        },
+      }
+    );
   }
 
   // 2. Parse and validate input payload

@@ -357,7 +357,7 @@ body { top: 0 !important; position: static !important; }
     <div class="ct">👤 My Health Profile</div>
     <div style="margin-bottom:12px;background:var(--card);padding:10px;border-radius:12px;border:1px solid var(--border)">
       <label style="margin-bottom:6px">🌐 App Language</label>
-      <select id="langSel" onchange="doTranslate(this.value)" style="margin:0">
+      <select id="langSel" onchange="window.BloomCareI18n?.applyLanguage(this.value)" style="margin:0">
         <option value="en">English</option>
         <option value="bn">বাংলা (Bengali)</option>
         <option value="hi">हिन्दी (Hindi)</option>
@@ -375,6 +375,12 @@ body { top: 0 !important; position: static !important; }
   <div id="bc-wellness-box"></div>
   <div id="bc-weight-box"></div>
   <div id="bc-privacy-box"></div>
+  <div class="card">
+    <div style="text-align:center;margin-bottom:10px">
+      <a href="/privacy.html" style="color:var(--plum);font-size:13px;font-weight:600;text-decoration:underline">🔒 Privacy Policy &amp; Medical Disclaimer</a>
+    </div>
+    <button type="button" class="btn sec" style="color:#b71c1c;border-color:#ef9a9a;background:#ffebee" onclick="deleteAllMyData()">🗑️ Delete All My Data</button>
+  </div>
 </div>
 
 <!-- ── 2. MEDICAL ── -->
@@ -1257,31 +1263,48 @@ async function syncFromSupabase() {
   renderCareModules();
 }
 
-// Sync Medical Info to Supabase
+let _lastMedSyncHash = '';
+let _lastMedWeeklyPlanHash = '';
+let _lastDataSyncHash = '';
+let _lastCleanupDate = '';
+
+// Sync Medical Info to Supabase (Smart Sync: change hash guard)
 async function syncMedicalInfoToSupabase() {
   if (!sessionUser) return;
   const conds = JSON.parse(localStorage.getItem('bc_cond') || '[]');
   const doc = JSON.parse(localStorage.getItem('bc_doc') || 'null');
   const medicines = JSON.parse(localStorage.getItem('bc_meds') || '[]');
-  
-  const { error } = await supabaseClient.from('medical_info').upsert({
-    user_id: sessionUser.id,
-    medical_conditions: JSON.stringify(conds),
-    doctor_info: JSON.stringify(doc),
-    medicines: JSON.stringify(medicines),
-    updated_at: new Date().toISOString()
-  });
-  if (error) {
-    console.error('Supabase medical info sync error:', error);
+  const condsJson = JSON.stringify(conds);
+  const docJson = JSON.stringify(doc);
+  const medsJson = JSON.stringify(medicines);
+  const medHash = JSON.stringify({ uid: sessionUser.id, condsJson, docJson, medsJson });
+
+  if (medHash !== _lastMedSyncHash) {
+    const { error } = await supabaseClient.from('medical_info').upsert({
+      user_id: sessionUser.id,
+      medical_conditions: condsJson,
+      doctor_info: docJson,
+      medicines: medsJson,
+      updated_at: new Date().toISOString()
+    });
+    if (error) {
+      console.error('Supabase medical info sync error:', error);
+    } else {
+      _lastMedSyncHash = medHash;
+    }
   }
   const weeklyPlanRaw = localStorage.getItem('bc_weekly_plan');
   if (weeklyPlanRaw) {
-    try {
-      await supabaseClient.from('medical_info').update({
-        weekly_plan: weeklyPlanRaw,
-        updated_at: new Date().toISOString()
-      }).eq('user_id', sessionUser.id);
-    } catch (_) {}
+    const wpHash = sessionUser.id + ':' + weeklyPlanRaw;
+    if (wpHash !== _lastMedWeeklyPlanHash) {
+      try {
+        const { error: wpErr } = await supabaseClient.from('medical_info').update({
+          weekly_plan: weeklyPlanRaw,
+          updated_at: new Date().toISOString()
+        }).eq('user_id', sessionUser.id);
+        if (!wpErr) _lastMedWeeklyPlanHash = wpHash;
+      } catch (_) {}
+    }
   }
   try {
     await window.BloomCareRecords?.syncHealthLogsToSupabase(supabaseClient, sessionUser);
@@ -1387,18 +1410,37 @@ async function syncDataToSupabase() {
   try {
     const td = localDateStr();
     const yd = localDateStr(adDays(new Date(), -1));
+    const curMl = typeof wMl !== 'undefined' ? wMl : 0;
+    const curGoal = typeof wGoal !== 'undefined' ? wGoal : 2000;
+    const mealEntries = Object.keys(MEALS).map(key => ({
+      name: MEALS[key].name,
+      items: JSON.stringify(MEALS[key].items)
+    }));
+    const dataHash = JSON.stringify({
+      uid: sessionUser.id,
+      date: td,
+      wMl: curMl,
+      wGoal: curGoal,
+      meals: mealEntries
+    });
+    if (dataHash === _lastDataSyncHash) return;
+
+    let ok = true;
+    const needCleanup = _lastCleanupDate !== td;
 
     // Keep water_logs for last 2 days only (yesterday & today)
-    const { error: wDelErr } = await supabaseClient.from('water_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
-    if (wDelErr) console.error('Old water_logs cleanup error:', wDelErr);
+    if (needCleanup) {
+      const { error: wDelErr } = await supabaseClient.from('water_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
+      if (wDelErr) { console.error('Old water_logs cleanup error:', wDelErr); ok = false; }
+    }
 
     const { error: wErr } = await supabaseClient.from('water_logs').upsert({
       user_id: sessionUser.id,
       date: td,
-      current_ml: typeof wMl !== 'undefined' ? wMl : 0,
-      target_ml: typeof wGoal !== 'undefined' ? wGoal : 2000
+      current_ml: curMl,
+      target_ml: curGoal
     }, { onConflict: 'user_id,date' });
-    if (wErr) console.error('Water sync error:', wErr);
+    if (wErr) { console.error('Water sync error:', wErr); ok = false; }
 
     try {
       const prevHist = JSON.parse(localStorage.getItem('bc_water_hist') || '{}');
@@ -1407,24 +1449,31 @@ async function syncDataToSupabase() {
         nextHist[yd] = prevHist[yd];
       }
       nextHist[td] = {
-        ml: Math.max(0, typeof wMl !== 'undefined' ? Number(wMl) || 0 : 0),
-        goal: Math.max(100, typeof wGoal !== 'undefined' ? Number(wGoal) || 2000 : 2000)
+        ml: Math.max(0, Number(curMl) || 0),
+        goal: Math.max(100, Number(curGoal) || 2000)
       };
       localStorage.setItem('bc_water_hist', JSON.stringify(nextHist));
     } catch (e) {}
 
     // Keep meal_logs for last 2 days only (yesterday & today)
-    const { error: delErr } = await supabaseClient.from('meal_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
-    if (delErr) console.error('Old meal_logs cleanup error:', delErr);
+    if (needCleanup) {
+      const { error: delErr } = await supabaseClient.from('meal_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
+      if (delErr) { console.error('Old meal_logs cleanup error:', delErr); ok = false; }
+    }
 
-    for (const key of Object.keys(MEALS)) {
+    for (const entry of mealEntries) {
       const { error: mErr } = await supabaseClient.from('meal_logs').upsert({
         user_id: sessionUser.id,
         date: td,
-        meal_type: MEALS[key].name,
-        items: JSON.stringify(MEALS[key].items)
+        meal_type: entry.name,
+        items: entry.items
       }, { onConflict: 'user_id,date,meal_type' });
-      if (mErr) console.error('Meal sync error:', mErr);
+      if (mErr) { console.error('Meal sync error:', mErr); ok = false; }
+    }
+
+    if (ok) {
+      _lastDataSyncHash = dataHash;
+      _lastCleanupDate = td;
     }
   } catch (err) {
     console.error('Sync failed:', err);
@@ -1508,6 +1557,11 @@ window.onload=async ()=>{
   renderReminderModules();
   renderRecordsModules();
   updTimings();
+  try {
+    const savedLang = localStorage.getItem('bc_lang') || 'en';
+    if (N('langSel')) N('langSel').value = savedLang;
+    window.BloomCareI18n?.applyLanguage(savedLang);
+  } catch (_) {}
 };
 
 // ════════════════════════════════════════
@@ -1582,6 +1636,71 @@ async function logout(){
   if (!keepMedical) {
     ['bc_cond','bc_doc','bc_meds','bc_rx','bc_lp','bc_period_hist','bc_labs','bc_symptoms','bc_weights','bc_med_taken','bc_water_rem','bc_med_rem','bc_preg_week','bc_maternity_checks','bc_streak','bc_weekly_plan'].forEach(k => localStorage.removeItem(k));
   }
+  location.reload();
+}
+async function deleteAllMyData() {
+  if (!confirm('⚠️ Are you sure you want to permanently delete ALL your BloomCare data?\n\nThis will erase your profile, medical info, uploaded reports, period logs, water logs, and meal logs.')) return;
+  if (!confirm('🚨 FINAL CONFIRMATION: This cannot be undone.\n\nClick OK to permanently delete all your cloud and local data and sign out.')) return;
+
+  if (supabaseClient && sessionUser && sessionUser.id) {
+    const uid = sessionUser.id;
+    // 1. Delete files in private medical-files/{uid} bucket folder
+    try {
+      const { data: files, error: listErr } = await supabaseClient.storage.from('medical-files').list(uid, { limit: 1000 });
+      if (!listErr && Array.isArray(files) && files.length > 0) {
+        const paths = files.filter(f => f && f.name).map(f => `${uid}/${f.name}`);
+        if (paths.length > 0) {
+          const { error: rmErr } = await supabaseClient.storage.from('medical-files').remove(paths);
+          if (rmErr) console.error('Storage delete error:', rmErr);
+        }
+      }
+    } catch (e) {
+      console.error('Storage cleanup error:', e);
+    }
+
+    // 2. Delete rows from all user tables
+    const userIdTables = ['period_logs', 'medical_records', 'water_logs', 'meal_logs', 'push_subscriptions', 'medical_info'];
+    for (const tbl of userIdTables) {
+      try {
+        const { error } = await supabaseClient.from(tbl).delete().eq('user_id', uid);
+        if (error) console.error(`Delete from ${tbl} error:`, error);
+      } catch (e) {
+        console.error(`Delete from ${tbl} failed:`, e);
+      }
+    }
+    try {
+      const { error } = await supabaseClient.from('profiles').delete().eq('id', uid);
+      if (error) console.error('Delete from profiles error:', error);
+    } catch (e) {
+      console.error('Delete from profiles failed:', e);
+    }
+
+    // 3. Sign out
+    try {
+      await supabaseClient.auth.signOut();
+    } catch (e) {
+      console.error('Sign out error:', e);
+    }
+  }
+
+  // 4. Clear all bc_* localStorage keys
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('bc_')) keysToRemove.push(k);
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch (e) {
+    console.error('localStorage cleanup error:', e);
+  }
+
+  _lastMedSyncHash = '';
+  _lastMedWeeklyPlanHash = '';
+  _lastDataSyncHash = '';
+  _lastCleanupDate = '';
+
+  alert('✅ All your BloomCare data has been deleted.');
   location.reload();
 }
 function renderProf(){
@@ -2694,10 +2813,7 @@ function googleTranslateElementInit() {
   new google.translate.TranslateElement({pageLanguage: 'en', includedLanguages: 'en,bn,hi', autoDisplay: false}, 'google_translate_element');
 }
 function doTranslate(lang) {
-  var combo = document.querySelector('.goog-te-combo');
-  if(!combo) { setTimeout(()=>doTranslate(lang), 500); return; }
-  combo.value = lang;
-  combo.dispatchEvent(new Event('change'));
+  window.BloomCareI18n?.applyLanguage(lang);
 }
 </script>
 <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
@@ -2705,5 +2821,6 @@ function doTranslate(lang) {
 <script src="/bloomcare-wellness.js"></script>
 <script src="/bloomcare-reminders.js"></script>
 <script src="/bloomcare-records.js"></script>
+<script src="/bloomcare-i18n.js"></script>
 </body>
 </html>

@@ -1,5 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000; // prune at most every 10 minutes
+const rateLimitStore = new Map<string, number[]>();
+let lastPruneAt = Date.now();
+
+function pruneRateLimitStore(now: number) {
+  if (now - lastPruneAt < PRUNE_INTERVAL_MS) return;
+  lastPruneAt = now;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  for (const [key, timestamps] of rateLimitStore) {
+    const active = timestamps.filter((t) => t > cutoff);
+    if (active.length === 0) {
+      rateLimitStore.delete(key);
+    } else if (active.length !== timestamps.length) {
+      rateLimitStore.set(key, active);
+    }
+  }
+}
+
+function checkRateLimit(
+  key: string
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const now = Date.now();
+  pruneRateLimitStore(now);
+
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const active = (rateLimitStore.get(key) ?? []).filter((t) => t > cutoff);
+
+  if (active.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((active[0] + RATE_LIMIT_WINDOW_MS - now) / 1000)
+    );
+    rateLimitStore.set(key, active);
+    return { allowed: false, retryAfterSec };
+  }
+
+  active.push(now);
+  rateLimitStore.set(key, active);
+  return { allowed: true };
+}
+
+function getClientIp(req: NextRequest): string {
+  const forwardedFor = req.headers.get('x-forwarded-for');
+  if (forwardedFor) {
+    const first = forwardedFor.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  return 'unknown';
+}
+
 type Language = 'bengali' | 'english' | 'hinglish';
 
 interface UserProfile {
@@ -328,6 +382,18 @@ If you are just asking an initial question and not generating a plan yet, omit "
 
 export async function POST(req: NextRequest) {
   try {
+    // Enforce per-IP sliding-window rate limit (20 requests/hour)
+    const rateLimit = checkRateLimit(getClientIp(req));
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Hourly diet chat limit reached. Please try again later.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
+        }
+      );
+    }
+
     let body: DietChatRequest;
     try {
       body = await req.json();

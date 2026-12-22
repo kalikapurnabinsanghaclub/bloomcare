@@ -24,7 +24,9 @@ CREATE POLICY "Users can view own profile" ON public.profiles FOR SELECT USING (
 DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
 CREATE POLICY "Users can insert own profile" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
-CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
+CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+DROP POLICY IF EXISTS "Users can delete own profile" ON public.profiles;
+CREATE POLICY "Users can delete own profile" ON public.profiles FOR DELETE USING (auth.uid() = id);
 
 -- 2. Create WATER LOGS table (optional, for water tracking)
 CREATE TABLE IF NOT EXISTS public.water_logs (
@@ -71,6 +73,8 @@ DROP POLICY IF EXISTS "Users can insert own medical info" ON public.medical_info
 CREATE POLICY "Users can insert own medical info" ON public.medical_info FOR INSERT WITH CHECK (auth.uid() = user_id);
 DROP POLICY IF EXISTS "Users can update own medical info" ON public.medical_info;
 CREATE POLICY "Users can update own medical info" ON public.medical_info FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can delete own medical info" ON public.medical_info;
+CREATE POLICY "Users can delete own medical info" ON public.medical_info FOR DELETE USING (auth.uid() = user_id);
 
 -- 5. Create PERIOD_LOGS table (60-day / 2-month retention)
 CREATE TABLE IF NOT EXISTS public.period_logs (
@@ -156,4 +160,42 @@ CREATE POLICY "Users can delete own medical files" ON storage.objects
     bucket_id = 'medical-files'
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
+
+-- 8. Create PUSH_SUBSCRIPTIONS table for Web Push notifications
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id uuid REFERENCES auth.users NOT NULL,
+  endpoint text NOT NULL,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  created_at timestamptz DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE (user_id, endpoint)
+);
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users can view own push subscriptions" ON public.push_subscriptions;
+CREATE POLICY "Users can view own push subscriptions" ON public.push_subscriptions FOR SELECT USING (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can insert own push subscriptions" ON public.push_subscriptions;
+CREATE POLICY "Users can insert own push subscriptions" ON public.push_subscriptions FOR INSERT WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can update own push subscriptions" ON public.push_subscriptions;
+CREATE POLICY "Users can update own push subscriptions" ON public.push_subscriptions FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can delete own push subscriptions" ON public.push_subscriptions;
+CREATE POLICY "Users can delete own push subscriptions" ON public.push_subscriptions FOR DELETE USING (auth.uid() = user_id);
+
+-- 9. Hardening: revoke execute on public.rls_auto_enable() if it exists
+-- Fixes Supabase linter warnings:
+--   - anon_security_definer_function_executable
+--   - authenticated_security_definer_function_executable
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname = 'rls_auto_enable'
+      AND p.pronargs = 0
+  ) THEN
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+  END IF;
+END $$;
 

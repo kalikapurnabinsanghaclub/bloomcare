@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bloomcare-v1';
+const CACHE_NAME = 'bloomcare-v2';
 const ASSETS = [
   '/index.html',
   '/manifest.json',
@@ -7,7 +7,9 @@ const ASSETS = [
   '/bloomcare-care.js',
   '/bloomcare-wellness.js',
   '/bloomcare-reminders.js',
-  '/bloomcare-records.js'
+  '/bloomcare-records.js',
+  '/bloomcare-i18n.js',
+  '/privacy.html'
 ];
 
 self.addEventListener('install', (event) => {
@@ -39,5 +41,66 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch (_err) {
+      payload = { body: event.data.text() };
+    }
+  }
+
+  const title = typeof payload.title === 'string' && payload.title.trim()
+    ? payload.title.trim()
+    : 'BloomCare Reminder';
+  const body = typeof payload.body === 'string' && payload.body.trim()
+    ? payload.body.trim()
+    : 'You have a new health reminder.';
+  const targetUrl = typeof payload.url === 'string' && payload.url.startsWith('/') && !payload.url.startsWith('//')
+    ? payload.url
+    : '/index.html';
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: payload.icon || '/icon-192.png',
+      badge: payload.badge || '/icon-192.png',
+      tag: payload.tag || 'bloomcare-reminder',
+      data: { url: targetUrl }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl = event.notification && event.notification.data && event.notification.data.url;
+  const targetUrl = typeof rawUrl === 'string' && rawUrl.startsWith('/') && !rawUrl.startsWith('//')
+    ? rawUrl
+    : '/index.html';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin === self.location.origin && 'focus' in client) {
+            if (clientUrl.pathname !== '/index.html' && targetUrl === '/index.html' && 'navigate' in client) {
+              return client.navigate(targetUrl).then((c) => (c ? c.focus() : undefined));
+            }
+            return client.focus();
+          }
+        } catch (_err) {
+          /* skip invalid client URL */
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });
