@@ -96,7 +96,7 @@ CREATE POLICY "Users can update own period logs" ON public.period_logs FOR UPDAT
 DROP POLICY IF EXISTS "Users can delete own period logs" ON public.period_logs;
 CREATE POLICY "Users can delete own period logs" ON public.period_logs FOR DELETE USING (auth.uid() = user_id);
 
--- 6. Create MEDICAL_RECORDS table (730-day / 2-year retention)
+-- 6. Create MEDICAL_RECORDS table (400-day retention for minimum egress)
 CREATE TABLE IF NOT EXISTS public.medical_records (
   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
   user_id uuid REFERENCES auth.users NOT NULL,

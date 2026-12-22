@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_BUCKET = 'medical-files';
-  const MEDICAL_RETENTION_DAYS = 730; // 2 years
+  const MEDICAL_RETENTION_DAYS = 400; // 400 days (low egress)
   const PERIOD_RETENTION_DAYS = 60;   // 2 months
   const PERIOD_HIST_KEY = 'bc_period_hist';
   const LP_KEY = 'bc_lp';
@@ -230,7 +230,7 @@
     return new Blob([bytes], { type: mimeType || 'image/jpeg' });
   }
 
-  /* ── 2. Report Scanner + Confirmation + 2-Year Medical Records History ── */
+  /* ── 2. Report Scanner + Confirmation + 400-Day Medical Records History ── */
   function normalizeExtracted(raw) {
     const d = raw && typeof raw === 'object' ? raw : {};
     const v = d.vitals && typeof d.vitals === 'object' ? d.vitals : {};
@@ -441,7 +441,7 @@
 
   function renderHistoryListHtml(st) {
     if (!st.signedIn) {
-      return '<div class="hint" style="margin:6px 0 0;">Sign in to save and view your 2-year encrypted medical records history.</div>';
+      return '<div class="hint" style="margin:6px 0 0;">Sign in to save and view your 400-day encrypted medical records history.</div>';
     }
     if (st.loadingHistory) {
       return '<div class="hint" style="margin:6px 0 0;">Loading medical records…</div>';
@@ -451,7 +451,7 @@
     }
     const rows = st.records || [];
     if (!rows.length) {
-      return '<div class="hint" style="margin:6px 0 0;">No saved medical records yet (records are kept for 2 years).</div>';
+      return '<div class="hint" style="margin:6px 0 0;">No saved medical records yet (records are kept for 400 days).</div>';
     }
     return rows
       .map((r) => {
@@ -632,7 +632,7 @@
         + previewBoxHtml
         + '<div style="margin-top:14px;border-top:1px dashed var(--border);padding-top:12px;">'
         + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
-        + '<label style="margin:0;">2-Year Medical Records History</label>'
+        + '<label style="margin:0;">400-Day Medical Records History</label>'
         + (st.signedIn ? '<button type="button" class="btn xs sec" data-bcr-refresh>Refresh</button>' : '')
         + '</div>'
         + renderHistoryListHtml(st)
@@ -850,14 +850,14 @@
           if (medsAddedCount) extras.push(medsAddedCount + ' med(s) added');
 
           if (savedToCloud) {
-            st.statusMsg = 'Saved verified record to your 2-year history!' + (extras.length ? ' (' + extras.join(', ') + ')' : '') + storageWarning;
+            st.statusMsg = 'Saved verified record to your 400-day history!' + (extras.length ? ' (' + extras.join(', ') + ')' : '') + storageWarning;
             st.statusType = 'ok';
             await refreshHistory(liveSb, liveUser.id);
           } else if (extras.length) {
-            st.statusMsg = 'Saved locally (' + extras.join(', ') + '). Sign in to back up photos & full history for 2 years.';
+            st.statusMsg = 'Saved locally (' + extras.join(', ') + '). Sign in to back up photos & full history for 400 days.';
             st.statusType = 'ok';
           } else {
-            st.statusMsg = 'Sign in to save records to your 2-year cloud history.';
+            st.statusMsg = 'Sign in to save records to your 400-day cloud history.';
             st.statusType = 'info';
           }
 
