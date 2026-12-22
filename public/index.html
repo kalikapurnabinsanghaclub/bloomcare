@@ -1033,6 +1033,21 @@ async function doLogin() {
   }
 }
 
+async function checkLeakedPassword(password) {
+  try {
+    if (!window.crypto || !window.crypto.subtle || typeof TextEncoder === 'undefined') return false;
+    const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(password));
+    const hash = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const prefix = hash.slice(0, 5), suffix = hash.slice(5);
+    const res = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, { cache: 'no-store' });
+    if (!res.ok) return false;
+    const text = await res.text();
+    return text.split('\n').some(line => line.trim().toUpperCase().startsWith(suffix + ':'));
+  } catch {
+    return false;
+  }
+}
+
 async function doSignup() {
   try {
     showAuthError('', 'signup');
@@ -1040,6 +1055,9 @@ async function doSignup() {
     const email = N('signup-email').value.trim();
     const password = N('signup-password').value;
     if (!email || !password) { showAuthError('⚠️ Enter email and password', 'signup'); alert('Please enter an email and password in the fields above to create an account!'); return; }
+    if (password.length < 6) { showAuthError('⚠️ Password must be at least 6 characters', 'signup'); return; }
+    const isLeaked = await checkLeakedPassword(password);
+    if (isLeaked) { showAuthError('⚠️ This password was found in a public data breach. Please choose a stronger, unique password.', 'signup'); return; }
     const { data, error } = await supabaseClient.auth.signUp({ email, password });
     if (error) throw error;
     
@@ -1163,6 +1181,8 @@ async function doUpdatePassword() {
     if(!supabaseClient) { alert('Application failed to load properly.'); return; }
     const newPassword = N('new-password').value;
     if (!newPassword || newPassword.length < 6) { showAuthError('⚠️ Password must be at least 6 characters', 'updatepw'); return; }
+    const isLeaked = await checkLeakedPassword(newPassword);
+    if (isLeaked) { showAuthError('⚠️ This password was found in a public data breach. Please choose a stronger, unique password.', 'updatepw'); return; }
     const { data, error } = await supabaseClient.auth.updateUser({ password: newPassword });
     if (error) throw error;
     isPasswordRecovery = false;
