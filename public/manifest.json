@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "BloomCare — Women's Health",
   "short_name": "BloomCare",
   "description": "Track your cycle, safe days, hydration, medicines, and daily nutrition.",
@@ -20,6 +21,22 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshot-mobile.png",
+      "sizes": "720x1280",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "BloomCare Mobile Health Dashboard"
+    },
+    {
+      "src": "/screenshot-desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "BloomCare Desktop Health Dashboard"
     }
   ]
 }
