@@ -22,7 +22,7 @@ function pruneRateLimitStore(now: number) {
 
 function checkRateLimit(
   key: string
-): { allowed: true } | { allowed: false; retryAfterSec: number } {
+): { allowed: boolean; retryAfterSec?: number } {
   const now = Date.now();
   pruneRateLimitStore(now);
 
@@ -389,7 +389,7 @@ export async function POST(req: NextRequest) {
         { error: 'Hourly diet chat limit reached. Please try again later.' },
         {
           status: 429,
-          headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
+          headers: { 'Retry-After': String(rateLimit.retryAfterSec ?? 60) },
         }
       );
     }

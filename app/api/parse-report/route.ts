@@ -28,7 +28,7 @@ function pruneRateLimitStore(now: number) {
 
 function checkRateLimit(
   key: string
-): { allowed: true } | { allowed: false; retryAfterSec: number } {
+): { allowed: boolean; retryAfterSec?: number } {
   const now = Date.now();
   pruneRateLimitStore(now);
 
@@ -323,7 +323,7 @@ export async function POST(req: NextRequest) {
         status: 429,
         headers: {
           ...NO_STORE_HEADERS,
-          'Retry-After': String(rateLimit.retryAfterSec),
+          'Retry-After': String(rateLimit.retryAfterSec ?? 60),
         },
       }
     );
