@@ -514,9 +514,15 @@
     if (!el) return;
 
     clearMaternityTimers(containerId);
-    maternityTimers[containerId] = {};
 
     const isPregnant = prof?.pregnant === 'yes';
+    const isPostpartum = prof?.pregnant === 'postpartum';
+    if (!isPregnant && !isPostpartum) {
+      el.innerHTML = '';
+      return;
+    }
+
+    maternityTimers[containerId] = {};
 
     let defaultWeek = 12;
     if (prof?.lmp) {
@@ -628,7 +634,8 @@
       `
       : '';
 
-    const feedHtml = `
+    const feedHtml = isPostpartum
+      ? `
       <div class="card">
         <div class="ct">🤱 Postpartum &amp; Breastfeeding Care</div>
         <div style="background:#FFF8FB;border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:12px;">
@@ -665,9 +672,10 @@
           • <strong>Hydration &amp; Rest:</strong> Drink a glass of water with every feed and schedule your 6-week postpartum checkup.
         </div>
       </div>
-    `;
+    `
+      : '';
 
-    el.innerHTML = pregnancyHtml + feedHtml;
+    el.innerHTML = isPregnant ? pregnancyHtml : feedHtml;
 
     if (isPregnant) {
       const weekSel = el.querySelector('[data-bc-preg-week]');
@@ -798,56 +806,58 @@
       }
     }
 
-    /* Postpartum Left/Right Feed Timer */
-    let activeSide = null;
-    let feedStartMs = null;
-    const feedTimerEl = el.querySelector('[data-bc-feed-timer]');
-    const feedSaveBtn = el.querySelector('[data-bc-feed-save]');
-    const feedResetBtn = el.querySelector('[data-bc-feed-reset]');
+    if (isPostpartum) {
+      /* Postpartum Left/Right Feed Timer */
+      let activeSide = null;
+      let feedStartMs = null;
+      const feedTimerEl = el.querySelector('[data-bc-feed-timer]');
+      const feedSaveBtn = el.querySelector('[data-bc-feed-save]');
+      const feedResetBtn = el.querySelector('[data-bc-feed-reset]');
 
-    const stopFeedTimer = () => {
-      if (maternityTimers[containerId]?.feed) {
-        clearInterval(maternityTimers[containerId].feed);
-        delete maternityTimers[containerId].feed;
+      const stopFeedTimer = () => {
+        if (maternityTimers[containerId]?.feed) {
+          clearInterval(maternityTimers[containerId].feed);
+          delete maternityTimers[containerId].feed;
+        }
+      };
+
+      el.querySelectorAll('[data-bc-feed-side]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeSide = btn.getAttribute('data-bc-feed-side');
+          feedStartMs = Date.now();
+          stopFeedTimer();
+          if (feedTimerEl) feedTimerEl.textContent = `${activeSide}: 00:00`;
+          maternityTimers[containerId].feed = setInterval(() => {
+            if (feedTimerEl && feedStartMs) {
+              feedTimerEl.textContent = `${activeSide}: ${fmtDuration((Date.now() - feedStartMs) / 1000)}`;
+            }
+          }, 1000);
+        });
+      });
+
+      if (feedSaveBtn) {
+        feedSaveBtn.addEventListener('click', () => {
+          if (!activeSide || !feedStartMs) return;
+          stopFeedTimer();
+          const dur = fmtDuration((Date.now() - feedStartMs) / 1000);
+          const timeLabel = new Date(feedStartMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          const nextFeeds = readStore('bc_feeds', []);
+          nextFeeds.unshift({ side: activeSide, duration: dur, time: timeLabel });
+          writeStore('bc_feeds', nextFeeds.slice(0, 15));
+          activeSide = null;
+          feedStartMs = null;
+          renderMaternityCare(containerId, prof);
+        });
       }
-    };
 
-    el.querySelectorAll('[data-bc-feed-side]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        activeSide = btn.getAttribute('data-bc-feed-side');
-        feedStartMs = Date.now();
-        stopFeedTimer();
-        if (feedTimerEl) feedTimerEl.textContent = `${activeSide}: 00:00`;
-        maternityTimers[containerId].feed = setInterval(() => {
-          if (feedTimerEl && feedStartMs) {
-            feedTimerEl.textContent = `${activeSide}: ${fmtDuration((Date.now() - feedStartMs) / 1000)}`;
-          }
-        }, 1000);
-      });
-    });
-
-    if (feedSaveBtn) {
-      feedSaveBtn.addEventListener('click', () => {
-        if (!activeSide || !feedStartMs) return;
-        stopFeedTimer();
-        const dur = fmtDuration((Date.now() - feedStartMs) / 1000);
-        const timeLabel = new Date(feedStartMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const nextFeeds = readStore('bc_feeds', []);
-        nextFeeds.unshift({ side: activeSide, duration: dur, time: timeLabel });
-        writeStore('bc_feeds', nextFeeds.slice(0, 15));
-        activeSide = null;
-        feedStartMs = null;
-        renderMaternityCare(containerId, prof);
-      });
-    }
-
-    if (feedResetBtn) {
-      feedResetBtn.addEventListener('click', () => {
-        stopFeedTimer();
-        activeSide = null;
-        feedStartMs = null;
-        if (feedTimerEl) feedTimerEl.textContent = '00:00';
-      });
+      if (feedResetBtn) {
+        feedResetBtn.addEventListener('click', () => {
+          stopFeedTimer();
+          activeSide = null;
+          feedStartMs = null;
+          if (feedTimerEl) feedTimerEl.textContent = '00:00';
+        });
+      }
     }
   }
 

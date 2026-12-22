@@ -5,7 +5,8 @@ const ASSETS = [
   '/icon-192.png',
   '/icon-512.png',
   '/bloomcare-care.js',
-  '/bloomcare-wellness.js'
+  '/bloomcare-wellness.js',
+  '/bloomcare-reminders.js'
 ];
 
 self.addEventListener('install', (event) => {

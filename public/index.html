@@ -307,6 +307,7 @@ body { top: 0 !important; position: static !important; }
     <select id="pp" onchange="N('wkr').style.display=this.value==='yes'?'block':'none'">
       <option value="no">Not Pregnant</option>
       <option value="yes">Currently Pregnant</option>
+      <option value="postpartum">After Pregnancy (Postpartum / Breastfeeding)</option>
       <option value="plan">Planning to Conceive</option>
     </select>
     <div id="wkr" style="display:none">
@@ -527,6 +528,8 @@ body { top: 0 !important; position: static !important; }
     <div class="rb info mt" id="wstat"></div>
     <button class="btn sec mt" style="margin-top:10px" onclick="resetW()">🔄 Reset Day</button>
   </div>
+  <div id="bc-water-rem-box"></div>
+  <div id="bc-water-2day-box"></div>
 </div>
 
 <!-- ── 6. MEDICINE ── -->
@@ -559,6 +562,8 @@ body { top: 0 !important; position: static !important; }
     <div id="mlist"><p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p></div>
   </div>
   <div id="bc-med-taken-box"></div>
+  <div id="bc-med-rem-box"></div>
+  <div id="bc-med-6m-box"></div>
 </div>
 
 <!-- ── 7. NUTRITION ── -->
@@ -1276,17 +1281,41 @@ async function loadTodayData() {
   const td = localDateStr();
   const yd = localDateStr(adDays(new Date(), -1));
   
-  // Hydrate Water
+  // Hydrate Water (keep last 2 days only: yesterday & today; delete older)
   try {
-    const { data: wData } = await supabaseClient.from('water_logs').select('*').eq('user_id', sessionUser.id).eq('date', td).single();
-    if (wData) {
-      wMl = wData.current_ml;
-      wGoal = wData.target_ml ?? wData.goal_ml ?? 2000;
+    const { error: wDelErr } = await supabaseClient.from('water_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
+    if (wDelErr) console.error("Error cleaning old water logs:", wDelErr);
+
+    const { data: wRows } = await supabaseClient.from('water_logs').select('*').eq('user_id', sessionUser.id).in('date', [yd, td]);
+    const list = Array.isArray(wRows) ? wRows : [];
+    const todayRow = list.find(r => r.date === td);
+    const yestRow = list.find(r => r.date === yd);
+
+    if (todayRow) {
+      wMl = Number(todayRow.current_ml) || 0;
+      wGoal = Number(todayRow.target_ml ?? todayRow.goal_ml) || 2000;
       localStorage.setItem('bc_wg', wGoal);
     } else {
       wMl = 0;
       wGoal = +localStorage.getItem('bc_wg') || 2000;
     }
+
+    try {
+      const hist = {};
+      if (yestRow) {
+        hist[yd] = {
+          ml: Math.max(0, Number(yestRow.current_ml) || 0),
+          goal: Math.max(100, Number(yestRow.target_ml ?? yestRow.goal_ml) || wGoal || 2000)
+        };
+      }
+      if (todayRow) {
+        hist[td] = {
+          ml: Math.max(0, wMl),
+          goal: Math.max(100, wGoal)
+        };
+      }
+      localStorage.setItem('bc_water_hist', JSON.stringify(hist));
+    } catch (e) {}
   } catch (err) {
     console.error("Error hydrating water logs:", err);
   }
@@ -1346,6 +1375,10 @@ async function syncDataToSupabase() {
     const td = localDateStr();
     const yd = localDateStr(adDays(new Date(), -1));
 
+    // Keep water_logs for last 2 days only (yesterday & today)
+    const { error: wDelErr } = await supabaseClient.from('water_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
+    if (wDelErr) console.error('Old water_logs cleanup error:', wDelErr);
+
     const { error: wErr } = await supabaseClient.from('water_logs').upsert({
       user_id: sessionUser.id,
       date: td,
@@ -1353,6 +1386,19 @@ async function syncDataToSupabase() {
       target_ml: typeof wGoal !== 'undefined' ? wGoal : 2000
     }, { onConflict: 'user_id,date' });
     if (wErr) console.error('Water sync error:', wErr);
+
+    try {
+      const prevHist = JSON.parse(localStorage.getItem('bc_water_hist') || '{}');
+      const nextHist = {};
+      if (prevHist && typeof prevHist === 'object' && prevHist[yd]) {
+        nextHist[yd] = prevHist[yd];
+      }
+      nextHist[td] = {
+        ml: Math.max(0, typeof wMl !== 'undefined' ? Number(wMl) || 0 : 0),
+        goal: Math.max(100, typeof wGoal !== 'undefined' ? Number(wGoal) || 2000 : 2000)
+      };
+      localStorage.setItem('bc_water_hist', JSON.stringify(nextHist));
+    } catch (e) {}
 
     // Keep meal_logs for last 2 days only (yesterday & today)
     const { error: delErr } = await supabaseClient.from('meal_logs').delete().eq('user_id', sessionUser.id).lt('date', yd);
@@ -1445,6 +1491,7 @@ window.onload=async ()=>{
   meds.forEach(scheduleMedReminders);
   renderCareModules();
   renderWellnessModules();
+  renderReminderModules();
   updTimings();
 };
 
@@ -1481,6 +1528,7 @@ async function saveProf(){
   await syncProfileToSupabase();
   N('prof-state').style.display='none';N('p-overlay').style.display='none';N('app').style.display='block';
   renderProf();renderMeds();renderMeals();updTimings();
+  window.BloomCareCare?.renderMaternityCare('bc-maternity-box',prof);
   notify('✅ Profile saved!');
 }
 function editProf(){
@@ -1508,7 +1556,7 @@ async function logout(){
 }
 function renderProf(){
   if(!prof)return;
-  const pStat=prof.pregnant==='yes'?`🤰 Pregnant (${prof.weeks||'?'} wks)`:prof.pregnant==='plan'?'🌸 Planning to conceive':'👩 Not pregnant';
+  const pStat=prof.pregnant==='yes'?`🤰 Pregnant (${prof.weeks||'?'} wks)`:prof.pregnant==='postpartum'?'🤱 Postpartum / Breastfeeding':prof.pregnant==='plan'?'🌸 Planning to conceive':'👩 Not pregnant';
   N('hname').textContent=`Hello, ${prof.name.split(' ')[0]} 🌸`;
   N('hstatus').textContent=pStat;
   if(N('ww')) N('ww').value = prof.weight;
@@ -1543,6 +1591,7 @@ function renderProf(){
       <br><small>Ideal weight for your height: <b>${ir[0]}–${ir[1]} kg</b></small>
     </div>`;
   renderWellnessModules();
+  renderReminderModules();
   window.BloomCareCare?.renderMaternityCare('bc-maternity-box', prof);
 }
 
@@ -1567,8 +1616,18 @@ function renderCareModules(){
   c.renderLabTracker('bc-labs-box');
   c.renderMaternityCare('bc-maternity-box',prof);
 }
+function renderReminderModules(){
+  const r=window.BloomCareReminders;
+  if(!r)return;
+  r.renderWaterReminderSettings('bc-water-rem-box');
+  r.renderWaterTwoDayLog('bc-water-2day-box',wMl,wGoal);
+  r.renderMedReminderSettings('bc-med-rem-box',meds);
+  r.renderMedSixMonthHistory('bc-med-6m-box',meds);
+}
 window.onBloomCareWellnessChange=function(){
   window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+  window.BloomCareReminders?.renderWaterTwoDayLog('bc-water-2day-box',wMl,wGoal);
+  window.BloomCareReminders?.renderMedSixMonthHistory('bc-med-6m-box',meds);
 };
 
 // ════════════════════════════════════════
@@ -1761,6 +1820,7 @@ function updWater(){
   else if(pct>=60){st.className='rb info';st.innerHTML=`<b>💧 ${pct}% of goal</b>Great progress! ${wGoal-wMl}ml more to reach your goal.`;}
   else{st.className='rb warn';st.innerHTML=`<b>⚠️ Only ${pct}% — Drink more!</b>You need ${wGoal-wMl}ml more today. One glass every 2 hours helps!`;}
   window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+  window.BloomCareReminders?.renderWaterTwoDayLog('bc-water-2day-box',wMl,wGoal);
 }
 
 // ════════════════════════════════════════
@@ -1827,6 +1887,8 @@ function renderMeds(){
     N('mlist').innerHTML='<p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p>';
     window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
     window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+    window.BloomCareReminders?.renderMedReminderSettings('bc-med-rem-box',meds);
+    window.BloomCareReminders?.renderMedSixMonthHistory('bc-med-6m-box',meds);
     return;
   }
   N('mlist').innerHTML=meds.map(m=>{
@@ -1845,6 +1907,8 @@ function renderMeds(){
   }).join('');
   window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
   window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
+  window.BloomCareReminders?.renderMedReminderSettings('bc-med-rem-box',meds);
+  window.BloomCareReminders?.renderMedSixMonthHistory('bc-med-6m-box',meds);
 }
 
 // ════════════════════════════════════════
@@ -2587,5 +2651,6 @@ function doTranslate(lang) {
 <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
 <script src="/bloomcare-care.js"></script>
 <script src="/bloomcare-wellness.js"></script>
+<script src="/bloomcare-reminders.js"></script>
 </body>
 </html>
