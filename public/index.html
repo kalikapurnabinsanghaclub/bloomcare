@@ -427,6 +427,7 @@ body { top: 0 !important; position: static !important; }
     </div>
     <div id="rxout"></div>
   </div>
+  <div id="bc-report-scanner-box"></div>
   <div id="bc-doc-emergency-box"></div>
   <div id="bc-labs-box"></div>
   <div class="card">
@@ -470,6 +471,7 @@ body { top: 0 !important; position: static !important; }
     </div>
     <div class="rb info mt" id="pnxt"></div>
   </div>
+  <div id="bc-period-hist-box"></div>
   <div id="bc-symptoms-box"></div>
   <div id="bc-breathing-box"></div>
   <div id="bc-maternity-box"></div>
@@ -1245,6 +1247,14 @@ async function syncFromSupabase() {
       await syncMedicalInfoToSupabase();
     }
   }
+
+  // 3. Load extended health logs from medical_info.health_logs (safe if column not migrated)
+  try {
+    await window.BloomCareRecords?.loadHealthLogsFromSupabase(supabaseClient, sessionUser);
+  } catch (e) {
+    console.error('Health logs load error:', e);
+  }
+  renderCareModules();
 }
 
 // Sync Medical Info to Supabase
@@ -1273,6 +1283,9 @@ async function syncMedicalInfoToSupabase() {
       }).eq('user_id', sessionUser.id);
     } catch (_) {}
   }
+  try {
+    await window.BloomCareRecords?.syncHealthLogsToSupabase(supabaseClient, sessionUser);
+  } catch (_) {}
 }
 
 // Load today's water/meals data from Supabase (Data Hydration)
@@ -1440,7 +1453,8 @@ const MEALS={
 // ════════════════════════════════════════
 window.onload=async ()=>{
   const td=localDateStr();
-  N('lp').value=td; N('slp').value=td;
+  const savedLp=localStorage.getItem('bc_lp');
+  N('lp').value=savedLp||td; N('slp').value=savedLp||td;
   N('hdate').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',month:'long',day:'numeric'});
   
   // Listen for auth changes
@@ -1492,6 +1506,7 @@ window.onload=async ()=>{
   renderCareModules();
   renderWellnessModules();
   renderReminderModules();
+  renderRecordsModules();
   updTimings();
 };
 
@@ -1548,11 +1563,26 @@ function cancelEditProf(){
   N('p-overlay').style.display='none';
 }
 async function logout(){
-  if(confirm('Are you sure you want to log out?')){
-    await supabaseClient.auth.signOut();
-    localStorage.clear();
-    location.reload();
+  if(!confirm('Are you sure you want to log out?')) return;
+  try {
+    if (sessionUser) {
+      await syncMedicalInfoToSupabase();
+      await window.BloomCareRecords?.syncHealthLogsToSupabase(supabaseClient, sessionUser);
+    }
+  } catch (e) {
+    console.error('Pre-logout sync failed:', e);
   }
+  try {
+    await supabaseClient.auth.signOut();
+  } catch (e) {
+    console.error('Sign out error:', e);
+  }
+  ['bc_prof','bc_wg','bc_water_hist','bc_med_rem_fired'].forEach(k => localStorage.removeItem(k));
+  const keepMedical = confirm('Keep your saved medical records, labs, prescriptions & period history on this device?\n\nClick OK to KEEP them locally.\nClick Cancel to clear them from this device.');
+  if (!keepMedical) {
+    ['bc_cond','bc_doc','bc_meds','bc_rx','bc_lp','bc_period_hist','bc_labs','bc_symptoms','bc_weights','bc_med_taken','bc_water_rem','bc_med_rem','bc_preg_week','bc_maternity_checks','bc_streak','bc_weekly_plan'].forEach(k => localStorage.removeItem(k));
+  }
+  location.reload();
 }
 function renderProf(){
   if(!prof)return;
@@ -1592,7 +1622,28 @@ function renderProf(){
     </div>`;
   renderWellnessModules();
   renderReminderModules();
+  renderRecordsModules();
   window.BloomCareCare?.renderMaternityCare('bc-maternity-box', prof);
+}
+
+function getRecordsCtx(){
+  return {
+    supabaseClient,
+    sessionUser,
+    onDataChanged: ()=>{
+      try { meds = JSON.parse(localStorage.getItem('bc_meds') || '[]'); } catch (e) {}
+      renderMeds();
+      window.BloomCareCare?.renderLabTracker('bc-labs-box');
+      window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box', getWellnessState());
+      syncMedicalInfoToSupabase();
+    }
+  };
+}
+function renderRecordsModules(){
+  const rec=window.BloomCareRecords;
+  if(!rec)return;
+  rec.renderReportScanner('bc-report-scanner-box',getRecordsCtx);
+  rec.saveAndRenderPeriodLogs('bc-period-hist-box',null,getRecordsCtx);
 }
 
 function getWellnessState(){
@@ -1711,6 +1762,7 @@ function calcPeriod(){
   N('pto').textContent=st;
   N('pnxt').innerHTML=`<b>📅 Next Period: ${fmtD(nxt)}</b>In ${du} days · Ovulation around Day ${cl-14} (${fmtD(adDays(start,cl-14))})`;
   N('pres').style.display='block';N('pres').scrollIntoView({behavior:'smooth',block:'start'});
+  window.BloomCareRecords?.saveAndRenderPeriodLogs('bc-period-hist-box', { start_date: lp, cycle_length: cl, period_days: pd }, getRecordsCtx);
 }
 
 function drawCalendar() {
@@ -2652,5 +2704,6 @@ function doTranslate(lang) {
 <script src="/bloomcare-care.js"></script>
 <script src="/bloomcare-wellness.js"></script>
 <script src="/bloomcare-reminders.js"></script>
+<script src="/bloomcare-records.js"></script>
 </body>
 </html>
