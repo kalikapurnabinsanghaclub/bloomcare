@@ -6,7 +6,7 @@
   var SUPPORTED = { en: true, bn: true, hi: true };
 
   var TABS = {
-    profile:   { en: '👤 Profile',   bn: '👤 প্রোফাইল',   hi: '👤 प्रोफ़ाइल' },
+    profile:   { en: '📊 Dashboard', bn: '📊 ড্যাশবোর্ড', hi: '📊 डैशबोर्ड' },
     medical:   { en: '🏥 Medical',   bn: '🏥 মেডিকেল',    hi: '🏥 मेडिकल' },
     period:    { en: '🩸 Period',    bn: '🩸 পিরিয়ড',    hi: '🩸 पीरियड' },
     water:     { en: '💧 Water',     bn: '💧 জল',         hi: '💧 पानी' },
@@ -15,10 +15,10 @@
   };
 
   var CARDS = {
-    '👤 My Health Profile': {
-      en: '👤 My Health Profile',
-      bn: '👤 আমার স্বাস্থ্য প্রোফাইল',
-      hi: '👤 मेरी स्वास्थ्य प्रोफ़ाइल'
+    '📊 Dashboard': {
+      en: '📊 Dashboard',
+      bn: '📊 ড্যাশবোর্ড',
+      hi: '📊 डैशबोर्ड'
     },
     '📊 BMI Analysis': {
       en: '📊 BMI Analysis',

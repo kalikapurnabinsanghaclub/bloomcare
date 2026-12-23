@@ -348,7 +348,7 @@ body { top: 0 !important; position: static !important; }
 </header>
 
 <nav>
-  <div class="tab active" onclick="ST('profile')">👤 Profile</div>
+  <div class="tab active" onclick="ST('profile')">📊 Dashboard</div>
   <div class="tab" onclick="ST('medical')">🏥 Medical</div>
   <div class="tab" onclick="ST('period')">🩸 Period</div>
   <div class="tab" onclick="ST('water')">💧 Water</div>
@@ -356,10 +356,10 @@ body { top: 0 !important; position: static !important; }
   <div class="tab" onclick="ST('nutrition')">🍽️ Nutrition</div>
 </nav>
 
-<!-- ── 1. PROFILE ── -->
+<!-- ── 1. DASHBOARD ── -->
 <div class="sec active" id="profile">
   <div class="card">
-    <div class="ct">👤 My Health Profile</div>
+    <div class="ct">📊 Dashboard</div>
     <div style="margin-bottom:12px;background:var(--card);padding:10px;border-radius:12px;border:1px solid var(--border)">
       <label style="margin-bottom:6px">🌐 App Language</label>
       <select id="langSel" onchange="window.BloomCareI18n?.applyLanguage(this.value)" style="margin:0">
@@ -369,8 +369,6 @@ body { top: 0 !important; position: static !important; }
       </select>
       <div id="google_translate_element" style="display:none;"></div>
     </div>
-    <div id="pview"></div>
-    <button class="btn sec mt" onclick="editProf()">✏️ Edit Profile</button>
     <button class="btn mt" style="background:#E8608A;color:white;margin-top:8px" onclick="logout()">🚪 Logout</button>
   </div>
   <div class="card">
@@ -1718,17 +1716,6 @@ function renderProf(){
   else if(bmi<25){bc='Healthy Weight ✅';bb='safe';bc2='#4CAF7D';}
   else if(bmi<30){bc='Overweight';bb='warn';bc2='#F4A742';}
   else{bc='Obese';bb='danger';bc2='#E8608A';}
-  N('pview').innerHTML=`
-    <div class="pstat"><div class="pico">👤</div><div><div class="plbl">Name</div><div class="pval">${escapeHtml(prof.name)}</div></div></div>
-    <div class="row" style="gap:8px">
-      <div class="pstat"><div class="pico">🎂</div><div><div class="plbl">Age</div><div class="pval">${escapeHtml(prof.age)} yrs</div></div></div>
-      <div class="pstat"><div class="pico">🩸</div><div><div class="plbl">Blood</div><div class="pval">${escapeHtml(prof.blood||'—')}</div></div></div>
-    </div>
-    <div class="row" style="gap:8px">
-      <div class="pstat"><div class="pico">⚖️</div><div><div class="plbl">Weight</div><div class="pval">${escapeHtml(prof.weight)} kg</div></div></div>
-      <div class="pstat"><div class="pico">📏</div><div><div class="plbl">Height</div><div class="pval">${escapeHtml(prof.height)} cm</div></div></div>
-    </div>
-    <div class="pstat"><div class="pico">🤰</div><div><div class="plbl">Pregnancy</div><div class="pval">${escapeHtml(pStat)}</div></div></div>`;
   const ir=[+(18.5*(prof.height/100)**2).toFixed(0),+(24.9*(prof.height/100)**2).toFixed(0)];
   N('bmiview').innerHTML=`
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:10px">
