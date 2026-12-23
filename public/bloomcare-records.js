@@ -393,8 +393,127 @@
       .filter(Boolean);
   }
 
+  const SIGNED_URL_TTL_SEC = 3600;
+  let activeLightboxCleanup = null;
+
+  function filterPhotoRecords(list) {
+    return (Array.isArray(list) ? list : []).filter(
+      (r) => r && (r.file_path || r.thumb_data_url)
+    );
+  }
+
+  function getCachedSignedUrl(st, filePath) {
+    if (!filePath || !st || !st.signedUrls) return '';
+    const entry = st.signedUrls[filePath];
+    if (!entry || !entry.url) return '';
+    if (entry.expiresAt && entry.expiresAt <= Date.now()) {
+      delete st.signedUrls[filePath];
+      return '';
+    }
+    return entry.url;
+  }
+
+  function closeLightbox() {
+    if (typeof activeLightboxCleanup === 'function') {
+      const fn = activeLightboxCleanup;
+      activeLightboxCleanup = null;
+      fn();
+    }
+    const existing = global.document && global.document.getElementById('bcr-lightbox-overlay');
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+  }
+
+  function openLightbox(opts) {
+    if (!global.document || !global.document.body) return;
+    closeLightbox();
+
+    const url = opts && opts.url ? String(opts.url) : '';
+    const title = opts && opts.title ? String(opts.title) : 'Saved Photo';
+    const onDelete = opts && typeof opts.onDelete === 'function' ? opts.onDelete : null;
+    if (!url) return;
+
+    const prevOverflow = global.document.body.style.overflow;
+    global.document.body.style.overflow = 'hidden';
+
+    const overlay = global.document.createElement('div');
+    overlay.id = 'bcr-lightbox-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', title);
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(18,10,16,.93);display:flex;flex-direction:column;padding:12px;box-sizing:border-box;';
+
+    overlay.innerHTML = (
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 4px 10px;color:#fff;flex-shrink:0;flex-wrap:wrap;">'
+      + '<div style="font-size:13px;font-weight:600;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+      + escapeHtml(title)
+      + '</div>'
+      + '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">'
+      + '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" '
+      + 'style="color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;">Open Full Size</a>'
+      + (onDelete
+        ? '<button type="button" data-bcr-lb-del '
+          + 'style="color:#fff;background:#C62828;border:1px solid #EF9A9A;border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">🗑️ Delete</button>'
+        : '')
+      + '<button type="button" data-bcr-lb-close aria-label="Close" title="Close" '
+      + 'style="width:38px;height:38px;border-radius:999px;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.18);color:#fff;font-size:24px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">&times;</button>'
+      + '</div>'
+      + '</div>'
+      + '<div data-bcr-lb-backdrop style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto;">'
+      + '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(title) + '" '
+      + 'style="max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,.45);">'
+      + '</div>'
+    );
+
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeLightbox();
+      }
+    };
+
+    activeLightboxCleanup = () => {
+      global.document.removeEventListener('keydown', onKeyDown);
+      global.document.body.style.overflow = prevOverflow;
+    };
+
+    global.document.addEventListener('keydown', onKeyDown);
+
+    const closeBtn = overlay.querySelector('[data-bcr-lb-close]');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeLightbox();
+      });
+    }
+
+    const backdrop = overlay.querySelector('[data-bcr-lb-backdrop]');
+    if (backdrop) {
+      backdrop.addEventListener('click', (ev) => {
+        if (ev.target === backdrop) {
+          closeLightbox();
+        }
+      });
+    }
+
+    const delBtn = overlay.querySelector('[data-bcr-lb-del]');
+    if (delBtn && onDelete) {
+      delBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const deleted = await onDelete();
+        if (deleted) closeLightbox();
+      });
+    }
+
+    global.document.body.appendChild(overlay);
+    if (closeBtn && typeof closeBtn.focus === 'function') {
+      try { closeBtn.focus(); } catch (e) { /* ignore focus errors */ }
+    }
+  }
+
   function renderGalleryHtml(st) {
-    const rows = st.records || [];
+    const rows = filterPhotoRecords(st.records);
     const parts = [];
 
     if (st.loadingHistory && !rows.length) {
@@ -427,15 +546,27 @@
           ? '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#E8F5E9;color:#1E7E34;">Synced</span>'
           : '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#F3E5F5;color:var(--plum);">Local</span>';
 
-        const thumbHtml = r.thumb_data_url
-          ? '<img src="' + escapeHtml(r.thumb_data_url) + '" alt="' + escapeHtml(r.title || typeLabel) + '" '
-            + 'data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '" '
-            + 'style="width:100%;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;display:block;background:#faf6f8;">'
-          : '<div data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '" '
-            + 'style="width:100%;height:110px;border-radius:8px;border:1px dashed var(--border);background:#faf6f8;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);font-size:11px;cursor:pointer;gap:4px;">'
-            + '<span style="font-size:22px;">🖼️</span><span>Tap to view</span></div>';
+        const cachedSigned = r.file_path ? getCachedSignedUrl(st, r.file_path) : '';
+        const imgSrc = r.thumb_data_url || cachedSigned;
+        const isLoadingImg = Boolean(!imgSrc && r.file_path && st.signedUrlLoading && st.signedUrlLoading[r.file_path]);
+        const hasImgErr = Boolean(!imgSrc && r.file_path && st.signedUrlErrors && st.signedUrlErrors[r.file_path]);
 
-        const canView = Boolean(r.file_path || r.thumb_data_url);
+        let thumbHtml;
+        if (imgSrc) {
+          thumbHtml = '<img src="' + escapeHtml(imgSrc) + '" alt="' + escapeHtml(r.title || typeLabel) + '" '
+            + 'data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '" '
+            + 'style="width:100%;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;display:block;background:#faf6f8;">';
+        } else if (hasImgErr) {
+          thumbHtml = '<div style="width:100%;height:120px;border-radius:8px;border:1px dashed #E57373;background:#FFF5F5;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#B71C1C;font-size:11px;text-align:center;padding:6px;gap:4px;">'
+            + '<span>Photo unavailable</span>'
+            + '</div>';
+        } else {
+          thumbHtml = '<div style="width:100%;height:120px;border-radius:8px;border:1px solid var(--border);background:#faf6f8;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;">'
+            + (isLoadingImg ? 'Loading photo…' : 'Loading…')
+            + '</div>';
+        }
+
+        const canView = Boolean(imgSrc || (r.file_path && !hasImgErr));
 
         return (
           '<div style="background:rgba(255,255,255,.88);border:1px solid var(--border);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;">'
@@ -452,7 +583,7 @@
           + (canView
             ? '<button type="button" class="btn xs sec" style="flex:1;" data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">View</button>'
             : '')
-          + '<button type="button" class="btn xs sec" style="flex:1;" data-bcr-del="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">Delete</button>'
+          + '<button type="button" class="btn xs sec" style="flex:1;color:#B71C1C;border-color:rgba(183,28,28,.35);" data-bcr-del="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">🗑️ Delete</button>'
           + '</div>'
           + '</div>'
         );
@@ -460,7 +591,7 @@
       .join('');
 
     parts.push(
-      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;">'
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;">'
       + cards
       + '</div>'
     );
@@ -612,14 +743,106 @@
         loadingHistory: false,
         historyError: '',
         records: loadLocalRecords(),
-        previewUrl: '',
-        previewTitle: ''
+        signedUrls: {},
+        signedUrlLoading: {},
+        signedUrlErrors: {}
       };
     }
     const st = scannerState[containerId];
     st.signedIn = signedIn;
     if (!Array.isArray(st.records) || !st.records.length) {
       st.records = loadLocalRecords();
+    }
+    if (!st.signedUrls) st.signedUrls = {};
+    if (!st.signedUrlLoading) st.signedUrlLoading = {};
+    if (!st.signedUrlErrors) st.signedUrlErrors = {};
+
+    async function resolveMissingSignedUrls(client) {
+      if (!client || !client.storage) return;
+      const missingPaths = [];
+      const seen = new Set();
+      filterPhotoRecords(st.records).forEach((r) => {
+        if (!r.file_path || r.thumb_data_url) return;
+        const p = String(r.file_path);
+        if (seen.has(p)) return;
+        if (getCachedSignedUrl(st, p)) return;
+        if (st.signedUrlLoading[p] || st.signedUrlErrors[p]) return;
+        seen.add(p);
+        missingPaths.push(p);
+      });
+      if (!missingPaths.length) return;
+
+      missingPaths.forEach((p) => { st.signedUrlLoading[p] = true; });
+      paint();
+
+      const expiresAt = Date.now() + (SIGNED_URL_TTL_SEC - 120) * 1000;
+      await Promise.all(
+        missingPaths.map(async (filePath) => {
+          try {
+            const { data, error } = await client.storage
+              .from(STORAGE_BUCKET)
+              .createSignedUrl(filePath, SIGNED_URL_TTL_SEC);
+            if (error || !data || !data.signedUrl) {
+              throw error || new Error('Signed URL unavailable');
+            }
+            st.signedUrls[filePath] = { url: data.signedUrl, expiresAt };
+            delete st.signedUrlErrors[filePath];
+          } catch (e) {
+            st.signedUrlErrors[filePath] = true;
+          } finally {
+            delete st.signedUrlLoading[filePath];
+          }
+        })
+      );
+      paint();
+    }
+
+    async function deleteRecordById(id, filePath) {
+      if (!id) return false;
+      if (!global.confirm || !global.confirm('Delete this saved photo permanently?')) return false;
+
+      const liveCtx = safeCtx(getCtx);
+      const liveSb = liveCtx.supabaseClient;
+      const liveUser = liveCtx.sessionUser;
+      const rec = (st.records || []).find((r) => String(r.id) === String(id));
+      const effectivePath = filePath || (rec && rec.file_path) || '';
+      let cloudDelErr = '';
+
+      if (liveSb && liveUser && liveUser.id && rec && rec.sync_status === 'cloud') {
+        try {
+          if (effectivePath) {
+            try {
+              await liveSb.storage.from(STORAGE_BUCKET).remove([effectivePath]);
+            } catch (e) { /* continue deleting row */ }
+          }
+          const { error } = await liveSb
+            .from('medical_records')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', liveUser.id);
+          if (error) throw error;
+        } catch (e) {
+          cloudDelErr = ' (Removed on this device; cloud delete failed.)';
+        }
+      }
+
+      if (effectivePath) {
+        delete st.signedUrls[effectivePath];
+        delete st.signedUrlErrors[effectivePath];
+        delete st.signedUrlLoading[effectivePath];
+      }
+
+      const remaining = (st.records || []).filter((r) => String(r.id) !== String(id));
+      st.records = remaining;
+      saveLocalRecords(remaining);
+      st.statusMsg = 'Photo deleted.' + cloudDelErr;
+      st.statusType = cloudDelErr ? 'warn' : 'ok';
+
+      if (typeof liveCtx.onDataChanged === 'function') {
+        try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
+      }
+      paint();
+      return true;
     }
 
     function paint() {
@@ -633,19 +856,7 @@
           : st.statusType === 'ok'
             ? '#1E7E34'
             : 'var(--plum)';
-
-      const previewBoxHtml = st.previewUrl
-        ? '<div style="margin-top:12px;background:#fff;border:1.5px solid var(--rose);border-radius:12px;padding:10px;">'
-          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">'
-          + '<strong style="font-size:12px;color:var(--plum);">' + escapeHtml(st.previewTitle || 'Saved Photo') + '</strong>'
-          + '<div style="display:flex;gap:6px;">'
-          + '<a href="' + escapeHtml(st.previewUrl) + '" target="_blank" rel="noopener noreferrer" class="btn xs sec" style="text-decoration:none;">Open Full Size</a>'
-          + '<button type="button" class="btn xs sec" data-bcr-preview-close>Close</button>'
-          + '</div>'
-          + '</div>'
-          + '<img src="' + escapeHtml(st.previewUrl) + '" alt="' + escapeHtml(st.previewTitle || 'Saved medical photo') + '" style="max-width:100%;max-height:420px;border-radius:8px;display:block;margin:0 auto;">'
-          + '</div>'
-        : '';
+      const photoCount = filterPhotoRecords(st.records).length;
 
       target.innerHTML = (
         '<div class="card">'
@@ -666,10 +877,9 @@
         + '</label>'
         + (st.busy ? '<div style="margin-top:8px;font-size:12px;color:var(--rose);font-weight:600;">Saving photo… please wait.</div>' : '')
         + (st.statusMsg ? '<div style="margin-top:8px;font-size:12px;font-weight:600;color:' + statusColor + ';">' + escapeHtml(st.statusMsg) + '</div>' : '')
-        + previewBoxHtml
         + '<div style="margin-top:14px;border-top:1px dashed var(--border);padding-top:12px;">'
         + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
-        + '<label style="margin:0;">Saved Photos (' + (st.records || []).length + ')</label>'
+        + '<label style="margin:0;">Saved Photos (' + photoCount + ')</label>'
         + (st.signedIn ? '<button type="button" class="btn xs sec" data-bcr-refresh>Refresh</button>' : '')
         + '</div>'
         + renderGalleryHtml(st)
@@ -763,21 +973,13 @@
       if (refreshBtn) {
         refreshBtn.addEventListener('click', () => {
           const liveCtx = safeCtx(getCtx);
+          st.signedUrlErrors = {};
           if (liveCtx.supabaseClient && liveCtx.sessionUser && liveCtx.sessionUser.id) {
             refreshHistory(liveCtx.supabaseClient, liveCtx.sessionUser.id);
           } else {
             st.records = loadLocalRecords();
             paint();
           }
-        });
-      }
-
-      const previewCloseBtn = target.querySelector('[data-bcr-preview-close]');
-      if (previewCloseBtn) {
-        previewCloseBtn.addEventListener('click', () => {
-          st.previewUrl = '';
-          st.previewTitle = '';
-          paint();
         });
       }
 
@@ -790,82 +992,56 @@
           const rec = (st.records || []).find((r) => String(r.id) === String(id));
           const title = rec ? (rec.title || recordTypeLabel(rec.record_type)) + ' · ' + (rec.record_date || '') : 'Saved Photo';
 
-          if (liveSb && filePath) {
+          let fullUrl = filePath ? getCachedSignedUrl(st, filePath) : '';
+
+          if (!fullUrl && liveSb && filePath) {
             st.statusMsg = 'Opening photo…';
             st.statusType = 'info';
             paint();
             try {
               const { data, error } = await liveSb.storage
                 .from(STORAGE_BUCKET)
-                .createSignedUrl(filePath, 300);
+                .createSignedUrl(filePath, SIGNED_URL_TTL_SEC);
               if (error || !data || !data.signedUrl) {
                 throw error || new Error('Signed URL unavailable');
               }
-              st.previewUrl = data.signedUrl;
-              st.previewTitle = title;
+              fullUrl = data.signedUrl;
+              st.signedUrls[filePath] = {
+                url: fullUrl,
+                expiresAt: Date.now() + (SIGNED_URL_TTL_SEC - 120) * 1000
+              };
+              delete st.signedUrlErrors[filePath];
               st.statusMsg = '';
-              paint();
-              return;
             } catch (e) {
-              // Fall through to local thumbnail if available
+              st.signedUrlErrors[filePath] = true;
             }
           }
 
-          if (rec && rec.thumb_data_url) {
-            st.previewUrl = rec.thumb_data_url;
-            st.previewTitle = title;
+          if (!fullUrl && rec && rec.thumb_data_url) {
+            fullUrl = rec.thumb_data_url;
             st.statusMsg = '';
+          }
+
+          if (fullUrl) {
+            paint();
+            openLightbox({
+              url: fullUrl,
+              title,
+              onDelete: () => deleteRecordById(id, filePath)
+            });
           } else {
             st.statusMsg = 'Could not load photo preview.';
             st.statusType = 'error';
+            paint();
           }
-          paint();
         });
       });
 
       target.querySelectorAll('[data-bcr-del]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const liveCtx = safeCtx(getCtx);
-          const liveSb = liveCtx.supabaseClient;
-          const liveUser = liveCtx.sessionUser;
+        btn.addEventListener('click', () => {
           const id = btn.getAttribute('data-bcr-del');
           const filePath = btn.getAttribute('data-bcr-path');
-          if (!id) return;
-          if (!global.confirm || !global.confirm('Delete this saved photo permanently?')) return;
-
-          const rec = (st.records || []).find((r) => String(r.id) === String(id));
-          let cloudDelErr = '';
-
-          if (liveSb && liveUser && liveUser.id && rec && rec.sync_status === 'cloud') {
-            try {
-              if (filePath) {
-                try {
-                  await liveSb.storage.from(STORAGE_BUCKET).remove([filePath]);
-                } catch (e) { /* continue deleting row */ }
-              }
-              const { error } = await liveSb
-                .from('medical_records')
-                .delete()
-                .eq('id', id)
-                .eq('user_id', liveUser.id);
-              if (error) throw error;
-            } catch (e) {
-              cloudDelErr = ' (Removed on this device; cloud delete failed.)';
-            }
-          }
-
-          const remaining = (st.records || []).filter((r) => String(r.id) !== String(id));
-          st.records = remaining;
-          saveLocalRecords(remaining);
-          st.previewUrl = '';
-          st.previewTitle = '';
-          st.statusMsg = 'Photo deleted.' + cloudDelErr;
-          st.statusType = cloudDelErr ? 'warn' : 'ok';
-
-          if (typeof liveCtx.onDataChanged === 'function') {
-            try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
-          }
-          paint();
+          deleteRecordById(id, filePath);
         });
       });
     }
@@ -886,6 +1062,9 @@
       } finally {
         st.loadingHistory = false;
         paint();
+        if (client) {
+          resolveMissingSignedUrls(client);
+        }
       }
     }
 

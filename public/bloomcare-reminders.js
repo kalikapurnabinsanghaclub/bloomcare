@@ -181,7 +181,7 @@
     if (p === 'unsupported') {
       return '<span style="display:inline-block;padding:2px 9px;border-radius:50px;font-size:10.5px;font-weight:700;background:#F3EEF5;color:#6E5673;border:1px solid rgba(154,123,158,.35);">In-App Only</span>';
     }
-    return '<span style="display:inline-block;padding:2px 9px;border-radius:50px;font-size:10.5px;font-weight:700;background:#FFF4E0;color:#7A4E00;border:1px solid #F0C26E;">Tap Save/Test to Allow</span>';
+    return '<span style="display:inline-block;padding:2px 9px;border-radius:50px;font-size:10.5px;font-weight:700;background:#FFF4E0;color:#7A4E00;border:1px solid #F0C26E;">Tap Save to Allow</span>';
   }
 
   function ensureNotificationPermission() {
@@ -377,7 +377,7 @@
     }).join('');
 
     el.innerHTML =
-      '<div class="card">' +
+      '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border,rgba(200,150,190,.28));">' +
         '<div class="ct" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
           '<span>\uD83D\uDD14 Custom Water Reminders</span>' +
           permBadgeHtml() +
@@ -412,14 +412,10 @@
           '<input type="text" maxlength="160" data-bc-wrem="message" value="' + escapeHtml(cfg.message) + '" ' +
             'placeholder="' + escapeHtml(DEFAULT_WATER_REM.message) + '" />' +
         '</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
+        '<div style="display:flex;">' +
           '<button type="button" data-bc-waction="save" ' +
-            'style="flex:1;min-width:130px;padding:10px 14px;border:none;border-radius:12px;background:linear-gradient(135deg,#3DADA8,#2A8F8B);color:#fff;font-weight:700;font-size:13px;cursor:pointer;">' +
+            'style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:linear-gradient(135deg,#3DADA8,#2A8F8B);color:#fff;font-weight:700;font-size:13px;cursor:pointer;">' +
             'Save Reminder' +
-          '</button>' +
-          '<button type="button" data-bc-waction="test" ' +
-            'style="flex:1;min-width:130px;padding:10px 14px;border:1.5px solid #3DADA8;border-radius:12px;background:#fff;color:#1F6B5E;font-weight:700;font-size:13px;cursor:pointer;">' +
-            'Test Notification' +
           '</button>' +
         '</div>' +
       '</div>';
@@ -474,17 +470,6 @@
       });
     }
 
-    const testBtn = el.querySelector('[data-bc-waction="test"]');
-    if (testBtn) {
-      testBtn.addEventListener('click', function () {
-        const msgEl = el.querySelector('[data-bc-wrem="message"]');
-        const msg = msgEl && msgEl.value.trim() ? msgEl.value.trim() : DEFAULT_WATER_REM.message;
-        ensureNotificationPermission().then(function () {
-          fireReminderNotification('BloomCare Water Reminder', msg, 'bc-water-rem-test');
-          renderWaterReminderSettings(containerId);
-        });
-      });
-    }
   }
 
   /* ── 2. Medicine Reminder Settings (UI removed; keep scheduler & API stub) ── */
