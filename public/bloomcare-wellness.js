@@ -635,20 +635,20 @@
       : '<p class="muted">No test reports recorded in the last 3 months.</p>';
 
     const attachedPhotosHtml = attachedPhotos.length
-      ? '<div style="margin-top:14px;">' +
-          '<h3 style="color:#7B3B6E;font-size:13px;margin:0 0 8px;">Attached Report &amp; Prescription Photos (' + attachedPhotos.length + ')</h3>' +
-          '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;">' +
-            attachedPhotos.map(function (r) {
-              return '<div style="border:1px solid #E5D4E8;border-radius:10px;padding:8px;page-break-inside:avoid;break-inside:avoid;">' +
-                '<img src="' + escapeHtml(r.photoUrl) + '" alt="' + escapeHtml(r.title || r.type) + '" style="width:100%;max-height:360px;object-fit:contain;border-radius:6px;background:#faf7fb;display:block;margin-bottom:6px;" />' +
-                '<div style="font-size:11px;font-weight:700;color:#2D1B35;">' + escapeHtml(r.title || r.type) + '</div>' +
+      ? attachedPhotos.map(function (r, idx) {
+          return '<div style="page-break-before:always;break-before:page;page-break-inside:avoid;break-inside:avoid;padding-top:4px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.5px solid #E5D4E8;padding-bottom:6px;margin-bottom:10px;">' +
+              '<div>' +
+                '<div style="font-size:15px;font-weight:700;color:#7B3B6E;">' + escapeHtml(r.title || r.type) + '</div>' +
                 '<div class="muted">' + escapeHtml(r.date) + ' · ' + escapeHtml(r.type) + '</div>' +
-              '</div>';
-            }).join('') +
-          '</div>' +
-        '</div>'
+              '</div>' +
+              '<div class="muted">Attachment ' + (idx + 1) + ' of ' + attachedPhotos.length + '</div>' +
+            '</div>' +
+            '<img src="' + escapeHtml(r.photoUrl) + '" alt="' + escapeHtml(r.title || r.type) + '" style="width:100%;max-height:240mm;object-fit:contain;border:1px solid #E5D4E8;border-radius:8px;background:#faf7fb;display:block;margin:0 auto;" />' +
+          '</div>';
+        }).join('')
       : '';
-    const reportsHtml = reportsTableHtml + attachedPhotosHtml;
+    const reportsHtml = reportsTableHtml;
 
     const activeMedsList = mList.filter(function (m) { return m && !m.completed; });
     const completedMedsList = mList.filter(function (m) { return m && m.completed; });
@@ -712,6 +712,7 @@
       '<h2>Today\'s Nutrition &amp; Hydration</h2>' +
       '<p><b>Water:</b> ' + escapeHtml(wMl) + ' / ' + escapeHtml(wGoal) + ' ml</p>' +
       nutritionHtml +
+      attachedPhotosHtml +
       '</body></html>';
 
     const win = global.open ? global.open('', '_blank', 'width=840,height=900') : null;
