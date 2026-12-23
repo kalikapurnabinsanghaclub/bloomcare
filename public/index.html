@@ -617,7 +617,7 @@ body { top: 0 !important; position: static !important; }
       <button type="button" class="dp-pill" data-lang="english" onclick="selectDietLang('english')">English</button>
       <button type="button" class="dp-pill" data-lang="hinglish" onclick="selectDietLang('hinglish')">Hinglish</button>
     </div>
-    <div id="dp-chat-wrap" style="display:none">
+    <div id="dp-chat-wrap">
       <div class="dp-chat" id="dp-chat"></div>
       <div class="ai-load" id="dp-load"><span class="spin"></span><span id="dp-load-txt">Thinking...</span></div>
       <div class="dp-chips" id="dp-chips"></div>
@@ -1578,6 +1578,7 @@ function ST(id){
   document.querySelectorAll('.tab').forEach(t=>{
     if(t.getAttribute('onclick')&&t.getAttribute('onclick').includes(`'${id}'`))t.classList.add('active');
   });
+  if(id==='nutrition'&&typeof ensureDietChatOpen==='function')ensureDietChatOpen();
 }
 function notify(m){const n=N('notif');n.textContent=m;n.style.display='block';clearTimeout(notify._t);notify._t=setTimeout(()=>n.style.display='none',3200);}
 function adDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r;}
@@ -2652,13 +2653,25 @@ function selectPlanDay(idx) {
   renderWeeklyPlanView();
 }
 
-function applyWeeklyPlan() {
+function ensureDietChatOpen() {
+  if (dpState.lang) return;
+  const appLang = localStorage.getItem('bc_lang') || 'en';
+  const mapped = appLang === 'bn' ? 'bengali' : (appLang === 'hi' ? 'hinglish' : 'english');
+  selectDietLang(mapped);
+}
+
+function applyWeeklyPlan(silentToast) {
   if (!dpState.currentPlan) return;
   dpState.applied = true;
   localStorage.setItem('bc_weekly_plan', JSON.stringify(dpState.currentPlan));
   N('dp-apply-bar').style.display = 'none';
   N('dp-log-today-btn').style.display = 'inline-block';
-  notify('✅ 7-Day Diet Plan saved to your daily plan!');
+  if (typeof syncMedicalInfoToSupabase === 'function' && sessionUser) {
+    try { syncMedicalInfoToSupabase(); } catch (_) {}
+  }
+  if (!silentToast) {
+    notify('✅ 7-Day Diet Plan saved to your daily plan!');
+  }
 }
 
 function logPlanDayToTracker() {
@@ -2707,6 +2720,8 @@ async function sendDietMessage() {
   renderDietChat();
 
   const t = DIET_CHAT_I18N[dpState.lang || 'english'];
+  const prevBudget = Number(dpState.currentPlan && (dpState.currentPlan.dailyBudget || dpState.currentPlan.budget)) || null;
+  const budgetMentioned = /(budget|বাজেট|बजट|₹|rs\.?|inr|taka|টাকা)/i.test(txt) && /\d/.test(txt);
   N('dp-load-txt').textContent = t.loading;
   N('dp-load').classList.add('show');
   try {
@@ -2728,14 +2743,23 @@ async function sendDietMessage() {
       renderDietChat();
     }
     if (data.weeklyPlan) {
+      const nextBudget = Number(data.weeklyPlan.dailyBudget || data.weeklyPlan.budget) || null;
+      const budgetChanged = budgetMentioned || (nextBudget !== null && nextBudget !== prevBudget);
       dpState.currentPlan = data.weeklyPlan;
       renderWeeklyPlanView();
-    }
-    if (data.applied) {
+      if (data.applied || budgetChanged) {
+        applyWeeklyPlan(true);
+        const avgCost = nextBudget || (Array.isArray(data.weeklyPlan.days) && data.weeklyPlan.days.length
+          ? Math.round(data.weeklyPlan.days.reduce((s, d) => s + (Number(d.totalCost) || 0), 0) / data.weeklyPlan.days.length)
+          : null);
+        notify(avgCost ? `📊 Chart updated directly for ₹${avgCost}/day!` : '📊 Diet chart updated directly!');
+        try { N('dp-weekly-view').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+      } else if (data.askToApply) {
+        N('dp-apply-txt').textContent = t.applyAsk;
+        N('dp-apply-bar').style.display = 'block';
+      }
+    } else if (data.applied) {
       applyWeeklyPlan();
-    } else if (data.askToApply && dpState.currentPlan) {
-      N('dp-apply-txt').textContent = t.applyAsk;
-      N('dp-apply-bar').style.display = 'block';
     }
   } catch (err) {
     dpState.messages.push({ role: 'assistant', content: `⚠️ ${err.message || 'Unable to connect to AI planner.'}` });
