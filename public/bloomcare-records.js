@@ -6,9 +6,8 @@
   const PERIOD_RETENTION_DAYS = 60;   // 2 months
   const PERIOD_HIST_KEY = 'bc_period_hist';
   const MEDICAL_RECORDS_KEY = 'bc_medical_records';
-  const MAX_LOCAL_THUMBS = 20;
+  const MAX_LOCAL_THUMBS = 25;
   const LP_KEY = 'bc_lp';
-  const MEDS_KEY = 'bc_meds';
   const HEALTH_LOG_KEYS = [
     'bc_labs',
     'bc_symptoms',
@@ -21,7 +20,7 @@
     'bc_streak'
   ];
 
-  // Ephemeral in-memory state per scanner container so pending photos never touch localStorage
+  // Ephemeral in-memory state per gallery container
   const scannerState = {};
 
   function escapeHtml(str) {
@@ -90,14 +89,6 @@
     });
   }
 
-  function parseOptionalNumber(val) {
-    if (val === null || val === undefined) return null;
-    const s = String(val).trim();
-    if (!s) return null;
-    const n = parseFloat(s);
-    return Number.isFinite(n) ? n : null;
-  }
-
   function normalizeDateStr(val, fallback) {
     if (typeof val === 'string') {
       const m = /^(\d{4}-\d{2}-\d{2})/.exec(val.trim());
@@ -106,42 +97,19 @@
     return fallback || localDateStr();
   }
 
-  function mapFreqKey(freqText) {
-    const s = String(freqText || '').toLowerCase();
-    if (/four|4\s*(x|times)|qid/.test(s)) return '4';
-    if (/three|3\s*(x|times)|tid|thrice/.test(s)) return '3';
-    if (/two|2\s*(x|times)|bid|twice/.test(s)) return '2';
-    if (/week/.test(s)) return 'w';
-    if (/need|prn|sos/.test(s)) return 'asn';
-    return '1';
+  function normalizeRecordType(val) {
+    return String(val || '').toLowerCase() === 'prescription' ? 'prescription' : 'lab';
   }
 
-  function freqLabelFromKey(key, rawFreq) {
-    const map = {
-      '1': 'Once daily',
-      '2': 'Twice daily',
-      '3': 'Three times daily',
-      '4': 'Four times daily',
-      'w': 'Weekly',
-      'asn': 'As needed'
-    };
-    return (rawFreq && String(rawFreq).trim()) || map[key] || 'Once daily';
-  }
-
-  function defaultTimesForFreq(key) {
-    if (key === '1') return [{ label: 'Morning', time: '08:00' }];
-    if (key === '2') return [{ label: 'Morning', time: '08:00' }, { label: 'Night', time: '21:00' }];
-    if (key === '3') return [{ label: 'Morning', time: '08:00' }, { label: 'Afternoon', time: '14:00' }, { label: 'Night', time: '21:00' }];
-    if (key === '4') return [{ label: 'Morning', time: '08:00' }, { label: 'Midday', time: '12:00' }, { label: 'Evening', time: '17:00' }, { label: 'Night', time: '21:00' }];
-    if (key === 'w') return [{ label: 'Weekly', time: '09:00' }];
-    return [];
+  function recordTypeLabel(val) {
+    return normalizeRecordType(val) === 'prescription' ? 'Prescription' : 'Lab Report';
   }
 
   function isMissingColumnError(err) {
     if (!err) return false;
     const msg = String(err.message || err.details || err.hint || '').toLowerCase();
     const code = String(err.code || '').toUpperCase();
-    return code === '42703' || code === 'PGRST204' || msg.includes('health_logs') && (msg.includes('column') || msg.includes('schema cache'));
+    return code === '42703' || code === 'PGRST204' || (msg.includes('health_logs') && (msg.includes('column') || msg.includes('schema cache')));
   }
 
   /* ── 1. Image Compression (canvas -> JPEG) ── */
@@ -231,7 +199,7 @@
     return new Blob([bytes], { type: mimeType || 'image/jpeg' });
   }
 
-  function createThumbnailDataUrl(dataUrl, maxEdge = 320, quality = 0.58) {
+  function createThumbnailDataUrl(dataUrl, maxEdge = 360, quality = 0.65) {
     return new Promise((resolve) => {
       if (!dataUrl || typeof dataUrl !== 'string') {
         resolve('');
@@ -277,7 +245,7 @@
     });
   }
 
-  /* ── 2. Report Scanner + Auto-Save + 400-Day Medical Records History ── */
+  /* ── 2. Prescription & Lab Report Photo Gallery (400-Day Retention) ── */
   function sortRecordsDesc(list) {
     return (Array.isArray(list) ? list : []).slice().sort((a, b) => {
       const da = String((a && a.record_date) || '');
@@ -293,191 +261,117 @@
   function pruneRecordsByDays(list, days) {
     const cutoff = localDateStr(addDays(new Date(), -days));
     return sortRecordsDesc(
-      (Array.isArray(list) ? list : []).filter((r) => r && typeof r === 'object' && normalizeDateStr(r.record_date, '') >= cutoff)
+      (Array.isArray(list) ? list : []).filter(
+        (r) => r && typeof r === 'object' && normalizeDateStr(r.record_date, '') >= cutoff
+      )
     );
+  }
+
+  function toMinimalRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = raw.id ? String(raw.id) : '';
+    if (!id) return null;
+    const recType = normalizeRecordType(raw.record_type || raw.recordType);
+    const title = String(raw.title || '').trim() || recordTypeLabel(recType);
+    return {
+      id,
+      record_date: normalizeDateStr(raw.record_date || raw.date, localDateStr()),
+      record_type: recType,
+      title,
+      file_path: raw.file_path || null,
+      thumb_data_url: typeof raw.thumb_data_url === 'string' ? raw.thumb_data_url : '',
+      sync_status: raw.sync_status === 'cloud' ? 'cloud' : 'local',
+      created_at: raw.created_at || new Date().toISOString()
+    };
   }
 
   function loadLocalRecords() {
     const raw = readJson(MEDICAL_RECORDS_KEY, []);
     if (!Array.isArray(raw)) return [];
-    return pruneRecordsByDays(raw, MEDICAL_RETENTION_DAYS);
+    const cleaned = raw.map(toMinimalRecord).filter(Boolean);
+    return pruneRecordsByDays(cleaned, MEDICAL_RETENTION_DAYS);
   }
 
+  // Returns { saved: boolean, quotaWarning: string }
   function saveLocalRecords(list) {
-    const pruned = pruneRecordsByDays(list, MEDICAL_RETENTION_DAYS);
-    // Deduplicate by id keeping the first (most recent / cloud-merged) entry
+    const pruned = pruneRecordsByDays(
+      (Array.isArray(list) ? list : []).map(toMinimalRecord).filter(Boolean),
+      MEDICAL_RETENTION_DAYS
+    );
     const seen = new Set();
     const deduped = [];
     pruned.forEach((r) => {
-      const id = r && r.id ? String(r.id) : '';
-      if (!id || seen.has(id)) return;
-      seen.add(id);
+      if (seen.has(r.id)) return;
+      seen.add(r.id);
       deduped.push(r);
     });
 
-    // Cap stored thumbnails to newest MAX_LOCAL_THUMBS records to stay lean
     let working = deduped.map((r, idx) => {
       if (idx >= MAX_LOCAL_THUMBS && r.thumb_data_url) {
-        const copy = Object.assign({}, r);
-        delete copy.thumb_data_url;
-        return copy;
+        return Object.assign({}, r, { thumb_data_url: '' });
       }
       return r;
     });
 
-    if (writeJson(MEDICAL_RECORDS_KEY, working)) return true;
+    if (writeJson(MEDICAL_RECORDS_KEY, working)) {
+      return { saved: true, quotaWarning: '' };
+    }
 
     // QuotaExceededError fallback: strip thumbnails from oldest records progressively
     for (let i = working.length - 1; i >= 0; i--) {
       if (working[i].thumb_data_url) {
         working = working.slice();
-        const copy = Object.assign({}, working[i]);
-        delete copy.thumb_data_url;
-        working[i] = copy;
-        if (writeJson(MEDICAL_RECORDS_KEY, working)) return true;
+        working[i] = Object.assign({}, working[i], { thumb_data_url: '' });
+        if (writeJson(MEDICAL_RECORDS_KEY, working)) {
+          return {
+            saved: true,
+            quotaWarning: 'Browser storage is nearly full — older photo thumbnails were cleared to keep your latest photo.'
+          };
+        }
       }
     }
 
-    // Final fallback: strip rawText from oldest records if still exceeding quota
-    for (let i = working.length - 1; i >= 0; i--) {
-      if (working[i].extracted_data && working[i].extracted_data.rawText) {
-        working = working.slice();
-        const copy = Object.assign({}, working[i]);
-        copy.extracted_data = Object.assign({}, working[i].extracted_data, { rawText: '' });
-        working[i] = copy;
-        if (writeJson(MEDICAL_RECORDS_KEY, working)) return true;
-      }
-    }
-
-    return false;
+    return {
+      saved: false,
+      quotaWarning: 'Browser storage is full — could not cache this photo on this device. Delete old photos or sign in to keep them in the cloud.'
+    };
   }
 
   function mergeRecords(cloudRows, localRows) {
     const byId = new Map();
-    const locals = Array.isArray(localRows) ? localRows : [];
-    const clouds = Array.isArray(cloudRows) ? cloudRows : [];
-
-    locals.forEach((lr) => {
-      if (!lr || !lr.id) return;
-      byId.set(String(lr.id), Object.assign({}, lr));
+    (Array.isArray(localRows) ? localRows : []).forEach((lr) => {
+      const norm = toMinimalRecord(lr);
+      if (norm) byId.set(norm.id, norm);
     });
-
-    clouds.forEach((cr) => {
-      if (!cr || !cr.id) return;
-      const id = String(cr.id);
-      const prev = byId.get(id);
-      const merged = Object.assign({}, prev || {}, cr, { sync_status: 'cloud' });
-      if ((!merged.thumb_data_url) && prev && prev.thumb_data_url) {
+    (Array.isArray(cloudRows) ? cloudRows : []).forEach((cr) => {
+      const norm = toMinimalRecord(cr);
+      if (!norm) return;
+      const prev = byId.get(norm.id);
+      const merged = Object.assign({}, prev || {}, norm, { sync_status: 'cloud' });
+      if (!merged.thumb_data_url && prev && prev.thumb_data_url) {
         merged.thumb_data_url = prev.thumb_data_url;
       }
-      byId.set(id, merged);
+      byId.set(norm.id, merged);
     });
-
     return pruneRecordsByDays(Array.from(byId.values()), MEDICAL_RETENTION_DAYS);
   }
 
-  function normalizeExtracted(raw) {
-    const d = raw && typeof raw === 'object' ? raw : {};
-    const v = d.vitals && typeof d.vitals === 'object' ? d.vitals : {};
-    const allowedTypes = ['lab', 'prescription', 'visit', 'other'];
-    const rawType = String(d.recordType || d.record_type || '').toLowerCase().trim();
-    const recType = allowedTypes.includes(rawType) ? rawType : 'lab';
-
-    const rawTests = Array.isArray(d.tests)
-      ? d.tests
-      : Array.isArray(d.results)
-        ? d.results
-        : [];
-    const tests = rawTests
-      .filter((t) => t && typeof t === 'object')
-      .map((t) => ({
-        name: String(t.name || t.test || t.parameter || '').trim(),
-        value: t.value !== null && t.value !== undefined ? String(t.value).trim() : '',
-        unit: String(t.unit || '').trim(),
-        referenceRange: String(t.referenceRange || t.reference_range || t.range || '').trim(),
-        flag: String(t.flag || '').trim()
-      }))
-      .filter((t) => t.name || t.value);
-
-    const meds = Array.isArray(d.medicines)
-      ? d.medicines
-          .filter((m) => m && typeof m === 'object')
-          .map((m) => ({
-            name: String(m.name || '').trim(),
-            dose: String(m.dose || m.dosage || '').trim(),
-            frequency: String(m.frequency || '').trim(),
-            duration: String(m.duration || '').trim()
-          }))
-      : [];
-
-    const unreadable = Array.isArray(d.unreadableFields)
-      ? d.unreadableFields.map((f) => String(f || '').trim()).filter(Boolean)
-      : [];
-    const conf = d.confidence === 'high' || d.confidence === 'medium' || d.confidence === 'low'
-      ? d.confidence
-      : 'medium';
-
-    const summary = String(d.findingsSummary || d.summary || d.diagnosis || '').trim();
-    const rawText = String(d.rawText || d.raw_text || '').trim();
-
-    return {
-      recordType: recType,
-      testName: String(d.testName || d.title || '').trim(),
-      reportDate: normalizeDateStr(d.reportDate || d.report_date || d.record_date, localDateStr()),
-      doctorName: String(d.doctorName || d.doctor_name || '').trim(),
-      hospitalName: String(d.hospitalName || d.hospital_name || '').trim(),
-      vitals: {
-        hb: parseOptionalNumber(v.hb),
-        tsh: parseOptionalNumber(v.tsh),
-        sugar: parseOptionalNumber(v.sugar),
-        bpSys: parseOptionalNumber(v.bpSys !== undefined ? v.bpSys : v.sys),
-        bpDia: parseOptionalNumber(v.bpDia !== undefined ? v.bpDia : v.dia)
-      },
-      tests,
-      medicines: meds,
-      findingsSummary: summary,
-      rawText,
-      unreadableFields: unreadable,
-      confidence: conf
-    };
-  }
-
-  function recordToExtracted(r) {
-    if (!r || typeof r !== 'object') return normalizeExtracted({});
-    const ext = r.extracted_data && typeof r.extracted_data === 'object' ? r.extracted_data : {};
-    return normalizeExtracted({
-      recordType: r.record_type || ext.recordType,
-      testName: r.title || ext.testName,
-      reportDate: r.record_date || ext.reportDate,
-      doctorName: r.doctor_name || ext.doctorName,
-      hospitalName: r.hospital_name || ext.hospitalName,
-      vitals: ext.vitals || {},
-      tests: ext.tests || ext.results || [],
-      medicines: ext.medicines || [],
-      findingsSummary: ext.findingsSummary || ext.summary || ext.diagnosis || '',
-      rawText: ext.rawText || ext.raw_text || '',
-      unreadableFields: ext.unreadableFields || [],
-      confidence: ext.confidence || 'medium'
-    });
-  }
-
   function recordToPublicReport(r) {
-    const ext = recordToExtracted(r);
-    const title = ext.testName || (ext.recordType.charAt(0).toUpperCase() + ext.recordType.slice(1) + ' Record');
+    const norm = toMinimalRecord(r);
+    if (!norm) return null;
     return {
-      id: String((r && r.id) || ''),
-      date: normalizeDateStr(r && r.record_date, ext.reportDate),
-      recordType: ext.recordType,
-      title,
-      doctorName: ext.doctorName,
-      hospitalName: ext.hospitalName,
-      vitals: ext.vitals,
-      tests: ext.tests,
-      medicines: ext.medicines.filter((m) => m.name),
-      findingsSummary: ext.findingsSummary,
-      rawText: ext.rawText,
-      confidence: ext.confidence,
-      source: r && r.sync_status === 'cloud' ? 'cloud' : 'local'
+      id: norm.id,
+      date: norm.record_date,
+      recordType: norm.record_type,
+      title: norm.title,
+      doctorName: '',
+      hospitalName: '',
+      vitals: {},
+      tests: [],
+      medicines: [],
+      findingsSummary: '',
+      rawText: '',
+      source: norm.sync_status === 'cloud' ? 'cloud' : 'local'
     };
   }
 
@@ -495,230 +389,19 @@
     const cutoff = localDateStr(addDays(new Date(), -winDays));
     return merged
       .filter((r) => r && normalizeDateStr(r.record_date, '') >= cutoff)
-      .map(recordToPublicReport);
+      .map(recordToPublicReport)
+      .filter(Boolean);
   }
 
-  function getAuthToken(ctx) {
-    const sb = ctx.supabaseClient;
-    if (!sb || !sb.auth || typeof sb.auth.getSession !== 'function') {
-      return Promise.resolve(null);
-    }
-    return sb.auth
-      .getSession()
-      .then((res) => (res && res.data && res.data.session ? res.data.session.access_token : null))
-      .catch(() => null);
-  }
-
-  async function parseReportImage(compressed, ctx) {
-    const token = await getAuthToken(ctx);
-    const headers = {
-      'Content-Type': 'application/json'
-    };
-    if (token) {
-      headers.Authorization = 'Bearer ' + token;
-    } else {
-      return {
-        fallback: true,
-        error: 'Sign in to use AI auto-extraction, or fill in the report details manually below and click Save.'
-      };
-    }
-
-    try {
-      const resp = await fetch('/api/parse-report', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          imageBase64: compressed.base64,
-          mimeType: compressed.mimeType || 'image/jpeg'
-        })
-      });
-      let data = null;
-      try {
-        data = await resp.json();
-      } catch (parseErr) {
-        data = null;
-      }
-      if (!resp.ok) {
-        const msg = (data && (data.error || data.message)) || ('AI extraction unavailable (HTTP ' + resp.status + ') — please fill fields manually.');
-        return {
-          fallback: true,
-          error: msg
-        };
-      }
-      if (!data || data.fallback) {
-        return {
-          fallback: true,
-          error: (data && data.error) || 'AI extraction unavailable — please fill fields manually.'
-        };
-      }
-      const payload = (data.data && typeof data.data === 'object')
-        ? data.data
-        : (data.extracted && typeof data.extracted === 'object')
-          ? data.extracted
-          : data;
-      return { fallback: false, extracted: normalizeExtracted(payload) };
-    } catch (e) {
-      return {
-        fallback: true,
-        error: 'Could not reach AI extraction service — please fill fields manually.'
-      };
-    }
-  }
-
-  function renderConfirmationPanelHtml(st) {
-    const ex = st.extracted;
-    if (!ex) return '';
-    const v = ex.vitals || {};
-    const conf = ex.confidence || 'medium';
-    const isLow = conf === 'low';
-    const hasUnreadable = Array.isArray(ex.unreadableFields) && ex.unreadableFields.length > 0;
-    const isEditing = Boolean(st.editingRecordId);
-
-    const autoSavedBanner = st.autoSaved
-      ? '<div style="background:#E8F5E9;border:1px solid #A5D6A7;color:#1E7E34;border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:10px;font-weight:600;">'
-        + 'Extracted &amp; saved! You can review or edit below.'
-        + '</div>'
-      : '';
-
-    const warnBanner = isLow || hasUnreadable
-      ? '<div style="background:#FFF3CD;border:1px solid #F0C36D;color:#7A4F01;border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:10px;line-height:1.45;">'
-        + (isLow ? '<strong>Low AI confidence:</strong> The image may be blurry or handwritten. Please double-check every field carefully.<br>' : '')
-        + (hasUnreadable
-          ? '<strong>Unreadable / uncertain fields:</strong> ' + ex.unreadableFields.map((f) => escapeHtml(f)).join(', ')
-          : '')
-        + '</div>'
-      : '';
-
-    const apiNotice = st.apiNotice
-      ? '<div style="background:rgba(124,77,110,.08);border:1px solid var(--border);color:var(--plum);border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:10px;">'
-        + escapeHtml(st.apiNotice)
-        + '</div>'
-      : '';
-
-    const previewSrc = (st.compressed && st.compressed.dataUrl) || st.editingThumbUrl || '';
-    const previewImg = previewSrc
-      ? '<div style="margin-bottom:10px;text-align:center;">'
-        + '<img src="' + escapeHtml(previewSrc) + '" alt="Scanned report preview" style="max-height:150px;max-width:100%;border-radius:10px;border:1px solid var(--border);object-fit:contain;">'
-        + '</div>'
-      : '';
-
-    const testsRowsHtml = (ex.tests || []).length
-      ? ex.tests
-          .map((t, idx) =>
-            '<div data-bcr-test-row="' + idx + '" style="display:grid;grid-template-columns:1.3fr .8fr .6fr .9fr auto;gap:5px;margin-bottom:5px;align-items:center;">'
-            + '<input type="text" placeholder="Test name" data-bcr-test="name" value="' + escapeHtml(t.name) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Value" data-bcr-test="value" value="' + escapeHtml(t.value) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Unit" data-bcr-test="unit" value="' + escapeHtml(t.unit) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Ref range" data-bcr-test="referenceRange" value="' + escapeHtml(t.referenceRange) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<button type="button" class="btn xs sec" data-bcr-test-del="' + idx + '" title="Remove row">✕</button>'
-            + '</div>'
-          )
-          .join('')
-      : '<div class="hint" style="margin:4px 0;">No extra lab test items detected. You can add one below if needed.</div>';
-
-    const medsRowsHtml = (ex.medicines || []).length
-      ? ex.medicines
-          .map((m, idx) =>
-            '<div data-bcr-med-row="' + idx + '" style="display:grid;grid-template-columns:1.3fr .8fr .9fr .7fr auto;gap:5px;margin-bottom:5px;align-items:center;">'
-            + '<input type="text" placeholder="Medicine" data-bcr-med="name" value="' + escapeHtml(m.name) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Dose" data-bcr-med="dose" value="' + escapeHtml(m.dose) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Frequency" data-bcr-med="frequency" value="' + escapeHtml(m.frequency) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<input type="text" placeholder="Days" data-bcr-med="duration" value="' + escapeHtml(m.duration) + '" style="font-size:12px;padding:6px 7px;">'
-            + '<button type="button" class="btn xs sec" data-bcr-med-del="' + idx + '" title="Remove row">✕</button>'
-            + '</div>'
-          )
-          .join('')
-      : '<div class="hint" style="margin:4px 0;">No medicines detected. You can add one below if needed.</div>';
-
-    const confColor = conf === 'high' ? '#1E7E34' : conf === 'low' ? '#B71C1C' : '#8A5A00';
-    const confBg = conf === 'high' ? '#E8F5E9' : conf === 'low' ? '#FFEBEE' : '#FFF8E1';
-    const hasMeds = (ex.medicines || []).some((m) => m.name);
-    const defaultCheckMeds = !st.autoSaved && !isEditing && hasMeds;
-
-    return (
-      '<div style="background:rgba(255,255,255,.94);border:1.5px solid var(--rose);border-radius:14px;padding:12px;margin-top:12px;">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">'
-      + '<strong style="font-size:13px;color:var(--plum);">' + (isEditing ? 'Review &amp; Edit Saved Record' : 'Review &amp; Verify Extracted Details') + '</strong>'
-      + '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:' + confBg + ';color:' + confColor + ';">Confidence: ' + escapeHtml(conf) + '</span>'
-      + '</div>'
-      + autoSavedBanner
-      + apiNotice
-      + warnBanner
-      + previewImg
-      + '<div class="row">'
-      + '<div><label>Record Type</label>'
-      + '<select data-bcr="recordType">'
-      + ['lab', 'prescription', 'visit', 'other'].map((t) =>
-          '<option value="' + t + '"' + (ex.recordType === t ? ' selected' : '') + '>'
-          + escapeHtml(t.charAt(0).toUpperCase() + t.slice(1)) + '</option>'
-        ).join('')
-      + '</select></div>'
-      + '<div><label>Report Date</label>'
-      + '<input type="date" data-bcr="reportDate" value="' + escapeHtml(ex.reportDate) + '"></div>'
-      + '</div>'
-      + '<div class="row">'
-      + '<div><label>Title / Test Name</label>'
-      + '<input type="text" data-bcr="testName" placeholder="e.g. CBC / Thyroid / Prescription" value="' + escapeHtml(ex.testName) + '"></div>'
-      + '<div><label>Doctor Name</label>'
-      + '<input type="text" data-bcr="doctorName" placeholder="Dr. ..." value="' + escapeHtml(ex.doctorName) + '"></div>'
-      + '</div>'
-      + '<div><label>Hospital / Clinic / Lab</label>'
-      + '<input type="text" data-bcr="hospitalName" placeholder="Clinic or lab name" value="' + escapeHtml(ex.hospitalName) + '"></div>'
-      + '<div style="margin-top:8px;"><label>Vitals (Optional)</label>'
-      + '<div class="row">'
-      + '<div><input type="number" step="0.1" placeholder="Hb (g/dL)" data-bcr="hb" value="' + escapeHtml(v.hb !== null ? v.hb : '') + '"></div>'
-      + '<div><input type="number" step="0.01" placeholder="TSH (mIU/L)" data-bcr="tsh" value="' + escapeHtml(v.tsh !== null ? v.tsh : '') + '"></div>'
-      + '</div>'
-      + '<div class="row">'
-      + '<div><input type="number" step="1" placeholder="Sugar (mg/dL)" data-bcr="sugar" value="' + escapeHtml(v.sugar !== null ? v.sugar : '') + '"></div>'
-      + '<div style="display:flex;gap:6px;">'
-      + '<input type="number" step="1" placeholder="BP Sys" data-bcr="bpSys" value="' + escapeHtml(v.bpSys !== null ? v.bpSys : '') + '">'
-      + '<input type="number" step="1" placeholder="BP Dia" data-bcr="bpDia" value="' + escapeHtml(v.bpDia !== null ? v.bpDia : '') + '">'
-      + '</div></div></div>'
-      + '<div style="margin-top:8px;">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
-      + '<label style="margin:0;">Lab Test Results</label>'
-      + '<button type="button" class="btn xs sec" data-bcr-test-add>+ Add Test</button>'
-      + '</div>'
-      + '<div data-bcr-tests-list>' + testsRowsHtml + '</div>'
-      + '</div>'
-      + '<div style="margin-top:8px;">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
-      + '<label style="margin:0;">Medicines</label>'
-      + '<button type="button" class="btn xs sec" data-bcr-med-add>+ Add Medicine</button>'
-      + '</div>'
-      + '<div data-bcr-meds-list>' + medsRowsHtml + '</div>'
-      + '</div>'
-      + '<div style="margin-top:8px;"><label>Findings / Notes Summary</label>'
-      + '<textarea rows="2" data-bcr="findingsSummary" placeholder="Key findings or advice...">' + escapeHtml(ex.findingsSummary) + '</textarea></div>'
-      + (ex.rawText
-        ? '<details style="margin-top:8px;font-size:12px;">'
-          + '<summary style="cursor:pointer;color:var(--plum);font-weight:600;">Extracted Raw Text</summary>'
-          + '<textarea rows="3" data-bcr="rawText" style="margin-top:5px;font-size:11px;font-family:monospace;">' + escapeHtml(ex.rawText) + '</textarea>'
-          + '</details>'
-        : '<input type="hidden" data-bcr="rawText" value="">')
-      + '<div style="margin-top:10px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--plum);">'
-      + '<label style="display:flex;align-items:center;gap:6px;margin:0;font-weight:500;cursor:pointer;">'
-      + '<input type="checkbox" data-bcr="appendMeds"' + (defaultCheckMeds ? ' checked' : '') + ' style="width:auto;margin:0;">'
-      + 'Also add new medicines to Medicine Reminder list (skips duplicates)</label>'
-      + '</div>'
-      + '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">'
-      + '<button type="button" class="btn" data-bcr-confirm>' + (isEditing ? 'Save Changes' : 'Confirm &amp; Save') + '</button>'
-      + '<button type="button" class="btn sec" data-bcr-cancel>' + (isEditing ? 'Done' : 'Cancel') + '</button>'
-      + '</div>'
-      + '</div>'
-    );
-  }
-
-  function renderHistoryListHtml(st) {
+  function renderGalleryHtml(st) {
     const rows = st.records || [];
     const parts = [];
 
     if (st.loadingHistory && !rows.length) {
-      return '<div class="hint" style="margin:6px 0 0;">Loading medical records…</div>';
+      return '<div class="hint" style="margin:6px 0 0;">Loading saved photos…</div>';
     }
     if (st.loadingHistory && rows.length) {
-      parts.push('<div class="hint" style="margin:0 0 6px;">Syncing with cloud… showing saved records below.</div>');
+      parts.push('<div class="hint" style="margin:0 0 6px;">Syncing with cloud… showing saved photos below.</div>');
     }
     if (st.historyError) {
       parts.push(
@@ -729,170 +412,59 @@
     }
     if (!rows.length) {
       parts.push(
-        '<div class="hint" style="margin:6px 0 0;">No saved medical records yet. Upload a lab report or prescription above, or use + Manual Entry (kept for 400 days).</div>'
+        '<div class="hint" style="margin:6px 0 0;">No photos saved yet. Choose Lab Report or Prescription and upload a picture above (kept for 400 days).</div>'
       );
       return parts.join('');
     }
 
     const cards = rows
       .map((r) => {
-        const ext = r.extracted_data && typeof r.extracted_data === 'object' ? r.extracted_data : {};
-        const v = ext.vitals && typeof ext.vitals === 'object' ? ext.vitals : {};
-        const chips = [];
-        if (v.hb !== null && v.hb !== undefined) chips.push('Hb ' + escapeHtml(v.hb));
-        if (v.tsh !== null && v.tsh !== undefined) chips.push('TSH ' + escapeHtml(v.tsh));
-        if (v.sugar !== null && v.sugar !== undefined) chips.push('Sugar ' + escapeHtml(v.sugar));
-        if (v.bpSys !== null && v.bpSys !== undefined && v.bpDia !== null && v.bpDia !== undefined) {
-          chips.push('BP ' + escapeHtml(v.bpSys) + '/' + escapeHtml(v.bpDia));
-        }
-        const testsCount = Array.isArray(ext.tests) ? ext.tests.length : 0;
-        if (testsCount > 0) chips.push(testsCount + ' test' + (testsCount === 1 ? '' : 's'));
-        const medsCount = Array.isArray(ext.medicines) ? ext.medicines.filter((m) => m && m.name).length : 0;
-        if (medsCount > 0) chips.push(medsCount + ' med' + (medsCount === 1 ? '' : 's'));
-
-        const title = r.title || (r.record_type ? r.record_type.toUpperCase() : 'Medical Record');
-        const subParts = [];
-        if (r.record_type) subParts.push(r.record_type);
-        if (r.doctor_name) subParts.push('Dr. ' + r.doctor_name);
-        if (r.hospital_name) subParts.push(r.hospital_name);
-
         const isCloud = r.sync_status === 'cloud';
+        const typeLabel = recordTypeLabel(r.record_type);
+        const typeBg = r.record_type === 'prescription' ? 'rgba(124,77,110,.12)' : 'rgba(232,96,138,.14)';
+        const typeColor = r.record_type === 'prescription' ? 'var(--plum)' : 'var(--rose)';
         const syncBadge = isCloud
           ? '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#E8F5E9;color:#1E7E34;">Synced</span>'
-          : '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#F3E5F5;color:var(--plum);">Saved locally</span>';
+          : '<span style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:#F3E5F5;color:var(--plum);">Local</span>';
 
-        const hasPhoto = Boolean(r.file_path || r.thumb_data_url);
-        const summaryText = ext.findingsSummary || ext.summary || ext.diagnosis || '';
+        const thumbHtml = r.thumb_data_url
+          ? '<img src="' + escapeHtml(r.thumb_data_url) + '" alt="' + escapeHtml(r.title || typeLabel) + '" '
+            + 'data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '" '
+            + 'style="width:100%;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;display:block;background:#faf6f8;">'
+          : '<div data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '" '
+            + 'style="width:100%;height:110px;border-radius:8px;border:1px dashed var(--border);background:#faf6f8;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);font-size:11px;cursor:pointer;gap:4px;">'
+            + '<span style="font-size:22px;">🖼️</span><span>Tap to view</span></div>';
+
+        const canView = Boolean(r.file_path || r.thumb_data_url);
 
         return (
-          '<div style="background:rgba(255,255,255,.82);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:7px;">'
-          + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">'
-          + '<div style="min-width:0;flex:1;">'
-          + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
-          + '<span style="font-size:13px;font-weight:700;color:var(--plum);">' + escapeHtml(title) + '</span>'
+          '<div style="background:rgba(255,255,255,.88);border:1px solid var(--border);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;">'
+          + thumbHtml
+          + '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;">'
+          + '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:' + typeBg + ';color:' + typeColor + ';">' + escapeHtml(typeLabel) + '</span>'
           + syncBadge
           + '</div>'
-          + '<div style="font-size:11px;color:var(--muted);margin-top:2px;">📅 ' + escapeHtml(r.record_date || '')
-          + (subParts.length ? ' · ' + escapeHtml(subParts.join(' · ')) : '')
+          + '<div style="font-size:11px;font-weight:600;color:var(--plum);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + escapeHtml(r.title || typeLabel) + '">'
+          + escapeHtml(r.title || typeLabel)
           + '</div>'
-          + (summaryText
-            ? '<div style="font-size:12px;color:#4a3544;margin-top:4px;">' + escapeHtml(summaryText) + '</div>'
+          + '<div style="font-size:10px;color:var(--muted);">📅 ' + escapeHtml(r.record_date || '') + '</div>'
+          + '<div style="display:flex;gap:5px;margin-top:auto;">'
+          + (canView
+            ? '<button type="button" class="btn xs sec" style="flex:1;" data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">View</button>'
             : '')
-          + (chips.length
-            ? '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">'
-              + chips.map((c) => '<span style="font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;background:rgba(232,96,138,.12);color:var(--plum);">' + c + '</span>').join('')
-              + '</div>'
-            : '')
+          + '<button type="button" class="btn xs sec" style="flex:1;" data-bcr-del="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">Delete</button>'
           + '</div>'
-          + '<div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">'
-          + '<button type="button" class="btn xs sec" data-bcr-edit="' + escapeHtml(r.id) + '">Edit</button>'
-          + (hasPhoto
-            ? '<button type="button" class="btn xs sec" data-bcr-view="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">View Photo</button>'
-            : '')
-          + '<button type="button" class="btn xs sec" data-bcr-del="' + escapeHtml(r.id) + '" data-bcr-path="' + escapeHtml(r.file_path || '') + '">Delete</button>'
-          + '</div></div>'
           + '</div>'
         );
       })
       .join('');
 
-    parts.push(cards);
+    parts.push(
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;">'
+      + cards
+      + '</div>'
+    );
     return parts.join('');
-  }
-
-  function readEditedForm(el, st) {
-    const val = (sel) => {
-      const node = el.querySelector(sel);
-      return node ? String(node.value || '').trim() : '';
-    };
-    const testRows = Array.from(el.querySelectorAll('[data-bcr-test-row]'));
-    const tests = testRows
-      .map((row) => ({
-        name: (row.querySelector('[data-bcr-test="name"]')?.value || '').trim(),
-        value: (row.querySelector('[data-bcr-test="value"]')?.value || '').trim(),
-        unit: (row.querySelector('[data-bcr-test="unit"]')?.value || '').trim(),
-        referenceRange: (row.querySelector('[data-bcr-test="referenceRange"]')?.value || '').trim()
-      }))
-      .filter((t) => t.name || t.value);
-
-    const medRows = Array.from(el.querySelectorAll('[data-bcr-med-row]'));
-    const medicines = medRows
-      .map((row) => ({
-        name: (row.querySelector('[data-bcr-med="name"]')?.value || '').trim(),
-        dose: (row.querySelector('[data-bcr-med="dose"]')?.value || '').trim(),
-        frequency: (row.querySelector('[data-bcr-med="frequency"]')?.value || '').trim(),
-        duration: (row.querySelector('[data-bcr-med="duration"]')?.value || '').trim()
-      }))
-      .filter((m) => m.name);
-
-    const rawTextNode = el.querySelector('[data-bcr="rawText"]');
-    const rawText = rawTextNode ? String(rawTextNode.value || '').trim() : ((st.extracted && st.extracted.rawText) || '');
-
-    return {
-      recordType: val('[data-bcr="recordType"]') || 'lab',
-      reportDate: normalizeDateStr(val('[data-bcr="reportDate"]'), localDateStr()),
-      testName: val('[data-bcr="testName"]'),
-      doctorName: val('[data-bcr="doctorName"]'),
-      hospitalName: val('[data-bcr="hospitalName"]'),
-      vitals: {
-        hb: parseOptionalNumber(val('[data-bcr="hb"]')),
-        tsh: parseOptionalNumber(val('[data-bcr="tsh"]')),
-        sugar: parseOptionalNumber(val('[data-bcr="sugar"]')),
-        bpSys: parseOptionalNumber(val('[data-bcr="bpSys"]')),
-        bpDia: parseOptionalNumber(val('[data-bcr="bpDia"]'))
-      },
-      tests,
-      medicines,
-      findingsSummary: val('[data-bcr="findingsSummary"]'),
-      rawText,
-      unreadableFields: (st.extracted && st.extracted.unreadableFields) || [],
-      confidence: (st.extracted && st.extracted.confidence) || 'medium'
-    };
-  }
-
-  function syncNewMedsToLocal(edited) {
-    const meds = Array.isArray(edited && edited.medicines) ? edited.medicines : [];
-    if (!meds.length) return 0;
-    const existing = readJson(MEDS_KEY, []);
-    const medList = Array.isArray(existing) ? existing : [];
-    const seen = new Set(
-      medList.map((item) => {
-        const n = String((item && item.name) || '').toLowerCase().trim();
-        const notes = String((item && item.notes) || '').toLowerCase().trim();
-        return n + '|' + notes;
-      })
-    );
-    const seenName = new Set(
-      medList.map((item) => String((item && item.name) || '').toLowerCase().trim()).filter(Boolean)
-    );
-    let added = 0;
-    const baseId = Date.now();
-    meds.forEach((m, i) => {
-      if (!m || !m.name) return;
-      const cleanName = m.name.toLowerCase().trim();
-      const noteParts = [];
-      if (m.dose) noteParts.push(m.dose);
-      if (m.duration) noteParts.push(m.duration);
-      const notes = noteParts.join(' · ');
-      const sig = cleanName + '|' + notes.toLowerCase().trim();
-      if (seen.has(sig) || (!notes && seenName.has(cleanName))) return;
-      const freqKey = mapFreqKey(m.frequency);
-      medList.push({
-        id: baseId + i,
-        name: m.name,
-        doc: edited.doctorName || '',
-        place: edited.hospitalName || '',
-        freq: freqLabelFromKey(freqKey, m.frequency),
-        freqKey,
-        times: defaultTimesForFreq(freqKey),
-        notes
-      });
-      seen.add(sig);
-      seenName.add(cleanName);
-      added += 1;
-    });
-    if (added > 0) writeJson(MEDS_KEY, medList);
-    return added;
   }
 
   async function pruneAndLoadMedicalRecords(sb, uid) {
@@ -923,7 +495,7 @@
 
     const { data, error } = await sb
       .from('medical_records')
-      .select('id,record_date,record_type,title,doctor_name,hospital_name,extracted_data,file_path,verified_by_user,created_at')
+      .select('id,record_date,record_type,title,file_path,created_at')
       .eq('user_id', uid)
       .gte('record_date', cutoff)
       .order('record_date', { ascending: false })
@@ -933,39 +505,31 @@
     return Array.isArray(data) ? data : [];
   }
 
-  async function persistRecord(opts) {
+  async function savePhotoRecord(opts) {
     const {
-      edited,
+      recordType,
+      recordDate,
+      title,
       compressed,
       thumbDataUrl,
-      existingRecord,
       liveSb,
-      liveUser,
-      verified
+      liveUser
     } = opts;
 
-    const recordId = (existingRecord && existingRecord.id) || genUuid();
-    const createdAt = (existingRecord && existingRecord.created_at) || new Date().toISOString();
-    let filePath = (existingRecord && existingRecord.file_path) || null;
-    const savedThumb = thumbDataUrl || (existingRecord && existingRecord.thumb_data_url) || '';
+    const recordId = genUuid();
+    const createdAt = new Date().toISOString();
+    const normType = normalizeRecordType(recordType);
+    const normDate = normalizeDateStr(recordDate, localDateStr());
+    const finalTitle = String(title || '').trim() || recordTypeLabel(normType);
+
+    let filePath = null;
     let storageWarning = '';
     let cloudWarning = '';
     let savedToCloud = false;
 
-    const title = edited.testName || (edited.recordType.charAt(0).toUpperCase() + edited.recordType.slice(1) + ' Record');
-    const extractedPayload = {
-      vitals: edited.vitals,
-      tests: edited.tests || [],
-      medicines: edited.medicines || [],
-      findingsSummary: edited.findingsSummary || '',
-      rawText: edited.rawText || '',
-      confidence: edited.confidence || 'medium',
-      unreadableFields: edited.unreadableFields || []
-    };
-
     if (liveSb && liveUser && liveUser.id) {
-      // 1. Upload JPEG to private bucket if new photo attached
-      if (!filePath && compressed && compressed.blob) {
+      // 1. Upload JPEG to private Supabase Storage bucket
+      if (compressed && compressed.blob) {
         const path = liveUser.id + '/' + genUuid() + '.jpg';
         try {
           const upRes = await liveSb.storage
@@ -975,68 +539,57 @@
               upsert: false
             });
           if (upRes && upRes.error) {
-            storageWarning = ' (Photo upload skipped: storage bucket unavailable)';
+            storageWarning = ' (Cloud photo upload skipped: storage bucket unavailable)';
           } else {
             filePath = path;
           }
         } catch (e) {
-          storageWarning = ' (Photo upload skipped: storage unavailable)';
+          storageWarning = ' (Cloud photo upload skipped: storage unavailable)';
         }
       }
 
-      // 2. Insert or update row in Supabase medical_records
+      // 2. Insert minimal photo metadata row into Supabase medical_records
       try {
-        const dbRow = {
+        const { error: insErr } = await liveSb.from('medical_records').insert({
+          id: recordId,
           user_id: liveUser.id,
-          record_date: edited.reportDate,
-          record_type: edited.recordType,
-          title,
-          doctor_name: edited.doctorName || null,
-          hospital_name: edited.hospitalName || null,
-          extracted_data: extractedPayload,
+          record_date: normDate,
+          record_type: normType,
+          title: finalTitle,
+          extracted_data: {},
           file_path: filePath,
-          verified_by_user: Boolean(verified)
-        };
-        if (existingRecord && existingRecord.sync_status === 'cloud') {
-          const { error: updErr } = await liveSb
-            .from('medical_records')
-            .update(dbRow)
-            .eq('id', recordId)
-            .eq('user_id', liveUser.id);
-          if (updErr) throw updErr;
-        } else {
-          dbRow.id = recordId;
-          const { error: insErr } = await liveSb
-            .from('medical_records')
-            .insert(dbRow);
-          if (insErr) throw insErr;
-        }
+          verified_by_user: true
+        });
+        if (insErr) throw insErr;
         savedToCloud = true;
       } catch (e) {
-        cloudWarning = ' (Saved locally; cloud sync failed: ' + (e && e.message ? e.message : 'database error') + ')';
+        cloudWarning = ' (Saved on this device; cloud sync failed: ' + (e && e.message ? e.message : 'database error') + ')';
       }
     }
 
     const recordObj = {
       id: recordId,
-      record_date: edited.reportDate,
-      record_type: edited.recordType,
-      title,
-      doctor_name: edited.doctorName || null,
-      hospital_name: edited.hospitalName || null,
-      extracted_data: extractedPayload,
+      record_date: normDate,
+      record_type: normType,
+      title: finalTitle,
       file_path: filePath,
-      thumb_data_url: savedThumb,
-      verified_by_user: Boolean(verified),
+      thumb_data_url: thumbDataUrl || '',
       sync_status: savedToCloud ? 'cloud' : 'local',
       created_at: createdAt
     };
 
     const existingLocal = loadLocalRecords();
     const updated = mergeRecords([recordObj], existingLocal);
-    saveLocalRecords(updated);
+    const localResult = saveLocalRecords(updated);
 
-    return { record: recordObj, records: updated, savedToCloud, storageWarning, cloudWarning };
+    return {
+      record: recordObj,
+      records: updated,
+      savedToCloud,
+      storageWarning,
+      cloudWarning,
+      quotaWarning: localResult.quotaWarning
+    };
   }
 
   function renderReportScanner(containerId, getCtx) {
@@ -1050,13 +603,8 @@
 
     if (!scannerState[containerId]) {
       scannerState[containerId] = {
-        compressed: null,
-        thumbDataUrl: '',
-        extracted: null,
-        editingRecordId: null,
-        editingThumbUrl: '',
-        autoSaved: false,
-        apiNotice: '',
+        selectedType: 'lab',
+        selectedDate: localDateStr(),
         statusMsg: '',
         statusType: 'info',
         busy: false,
@@ -1078,35 +626,53 @@
       const target = document.getElementById(containerId);
       if (!target) return;
 
-      const statusColor = st.statusType === 'error' ? '#B71C1C' : st.statusType === 'ok' ? '#1E7E34' : 'var(--plum)';
+      const statusColor = st.statusType === 'error'
+        ? '#B71C1C'
+        : st.statusType === 'warn'
+          ? '#8A5A00'
+          : st.statusType === 'ok'
+            ? '#1E7E34'
+            : 'var(--plum)';
+
       const previewBoxHtml = st.previewUrl
-        ? '<div style="margin-top:10px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:10px;">'
-          + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
-          + '<strong style="font-size:12px;color:var(--plum);">' + escapeHtml(st.previewTitle || 'Report Photo') + '</strong>'
+        ? '<div style="margin-top:12px;background:#fff;border:1.5px solid var(--rose);border-radius:12px;padding:10px;">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">'
+          + '<strong style="font-size:12px;color:var(--plum);">' + escapeHtml(st.previewTitle || 'Saved Photo') + '</strong>'
+          + '<div style="display:flex;gap:6px;">'
+          + '<a href="' + escapeHtml(st.previewUrl) + '" target="_blank" rel="noopener noreferrer" class="btn xs sec" style="text-decoration:none;">Open Full Size</a>'
           + '<button type="button" class="btn xs sec" data-bcr-preview-close>Close</button>'
           + '</div>'
-          + '<img src="' + escapeHtml(st.previewUrl) + '" alt="Saved medical report" style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:0 auto;">'
+          + '</div>'
+          + '<img src="' + escapeHtml(st.previewUrl) + '" alt="' + escapeHtml(st.previewTitle || 'Saved medical photo') + '" style="max-width:100%;max-height:420px;border-radius:8px;display:block;margin:0 auto;">'
           + '</div>'
         : '';
 
       target.innerHTML = (
         '<div class="card">'
-        + '<div class="ct">📸 Scan Lab Report / Prescription</div>'
-        + '<p class="hint" style="margin-bottom:8px;"><em>AI extraction can make mistakes — always verify against the original report.</em></p>'
-        + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
-        + '<input type="file" accept="image/*" capture="environment" data-bcr-file style="flex:1;min-width:180px;">'
-        + '<button type="button" class="btn xs sec" data-bcr-manual>+ Manual Entry</button>'
+        + '<div class="ct">📸 Prescription &amp; Lab Report Photos</div>'
+        + '<p class="hint" style="margin-bottom:10px;">Save photos of your prescriptions and lab reports in one place for easy access during doctor visits.</p>'
+        + '<div class="row" style="margin-bottom:8px;">'
+        + '<div><label>Type</label>'
+        + '<select data-bcr-type>'
+        + '<option value="lab"' + (st.selectedType === 'lab' ? ' selected' : '') + '>Lab Report</option>'
+        + '<option value="prescription"' + (st.selectedType === 'prescription' ? ' selected' : '') + '>Prescription</option>'
+        + '</select></div>'
+        + '<div><label>Date</label>'
+        + '<input type="date" data-bcr-date value="' + escapeHtml(st.selectedDate || localDateStr()) + '"></div>'
         + '</div>'
-        + (st.busy ? '<div style="margin-top:8px;font-size:12px;color:var(--rose);font-weight:600;">Processing… please wait.</div>' : '')
+        + '<label style="display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:1.5px dashed var(--rose);border-radius:12px;background:rgba(232,96,138,.05);color:var(--plum);font-size:13px;font-weight:600;cursor:pointer;margin:0;">'
+        + '<span>📷 Take Photo / Upload Image</span>'
+        + '<input type="file" accept="image/*" capture="environment" data-bcr-file style="display:none;">'
+        + '</label>'
+        + (st.busy ? '<div style="margin-top:8px;font-size:12px;color:var(--rose);font-weight:600;">Saving photo… please wait.</div>' : '')
         + (st.statusMsg ? '<div style="margin-top:8px;font-size:12px;font-weight:600;color:' + statusColor + ';">' + escapeHtml(st.statusMsg) + '</div>' : '')
-        + renderConfirmationPanelHtml(st)
         + previewBoxHtml
         + '<div style="margin-top:14px;border-top:1px dashed var(--border);padding-top:12px;">'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
-        + '<label style="margin:0;">400-Day Medical Records History (' + (st.records || []).length + ')</label>'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+        + '<label style="margin:0;">Saved Photos (' + (st.records || []).length + ')</label>'
         + (st.signedIn ? '<button type="button" class="btn xs sec" data-bcr-refresh>Refresh</button>' : '')
         + '</div>'
-        + renderHistoryListHtml(st)
+        + renderGalleryHtml(st)
         + '</div>'
         + '</div>'
       );
@@ -1115,200 +681,81 @@
     }
 
     function bindEvents(target) {
+      const typeSelect = target.querySelector('[data-bcr-type]');
+      if (typeSelect) {
+        typeSelect.addEventListener('change', () => {
+          st.selectedType = normalizeRecordType(typeSelect.value);
+        });
+      }
+
+      const dateInput = target.querySelector('[data-bcr-date]');
+      if (dateInput) {
+        dateInput.addEventListener('change', () => {
+          st.selectedDate = normalizeDateStr(dateInput.value, localDateStr());
+        });
+      }
+
       const fileInput = target.querySelector('[data-bcr-file]');
       if (fileInput) {
         fileInput.addEventListener('change', async (ev) => {
           const file = ev.target.files && ev.target.files[0];
           if (!file) return;
+
+          const chosenType = normalizeRecordType(typeSelect ? typeSelect.value : st.selectedType);
+          const chosenDate = normalizeDateStr(dateInput ? dateInput.value : st.selectedDate, localDateStr());
+          st.selectedType = chosenType;
+          st.selectedDate = chosenDate;
+
           st.busy = true;
-          st.autoSaved = false;
-          st.editingRecordId = null;
-          st.editingThumbUrl = '';
-          st.statusMsg = 'Compressing photo & extracting text…';
+          st.statusMsg = 'Compressing & saving photo…';
           st.statusType = 'info';
-          st.apiNotice = '';
           paint();
+
           try {
-            const compressed = await compressImageToJpeg(file, 1400, 0.75);
-            const thumbDataUrl = await createThumbnailDataUrl(compressed.dataUrl, 320, 0.58);
-            st.compressed = compressed;
-            st.thumbDataUrl = thumbDataUrl;
+            const compressed = await compressImageToJpeg(file, 1400, 0.78);
+            const thumbDataUrl = await createThumbnailDataUrl(compressed.dataUrl, 360, 0.65);
 
             const liveCtx = safeCtx(getCtx);
             const liveSb = liveCtx.supabaseClient || null;
             const liveUser = liveCtx.sessionUser || null;
-            const result = await parseReportImage(compressed, liveCtx);
 
-            if (result.fallback) {
-              st.extracted = normalizeExtracted({ reportDate: localDateStr(), confidence: 'low' });
-              st.apiNotice = result.error || 'AI extraction unavailable — please fill fields manually.';
-              st.statusMsg = 'Photo ready. Please fill & verify details and click Confirm & Save.';
-              st.statusType = 'info';
+            const saved = await savePhotoRecord({
+              recordType: chosenType,
+              recordDate: chosenDate,
+              title: recordTypeLabel(chosenType),
+              compressed,
+              thumbDataUrl,
+              liveSb,
+              liveUser
+            });
+
+            st.records = mergeRecords(saved.records, st.records);
+            const warnings = [];
+            if (saved.storageWarning) warnings.push(saved.storageWarning.trim());
+            if (saved.cloudWarning) warnings.push(saved.cloudWarning.trim());
+            if (saved.quotaWarning) warnings.push(saved.quotaWarning.trim());
+
+            if (warnings.length) {
+              st.statusMsg = 'Photo saved with notice: ' + warnings.join(' ');
+              st.statusType = 'warn';
+            } else if (saved.savedToCloud) {
+              st.statusMsg = recordTypeLabel(chosenType) + ' photo saved & synced!';
+              st.statusType = 'ok';
             } else {
-              st.extracted = result.extracted;
-              st.apiNotice = '';
-              st.statusMsg = 'Extracted! Saving record automatically…';
-              st.statusType = 'info';
-              paint();
+              st.statusMsg = recordTypeLabel(chosenType) + ' photo saved on this device!';
+              st.statusType = 'ok';
+            }
 
-              const saved = await persistRecord({
-                edited: result.extracted,
-                compressed,
-                thumbDataUrl,
-                existingRecord: null,
-                liveSb,
-                liveUser,
-                verified: false
-              });
-              st.records = mergeRecords(saved.records, st.records);
-              st.editingRecordId = saved.record.id;
-              st.editingThumbUrl = saved.record.thumb_data_url || '';
-              st.autoSaved = true;
-              st.statusMsg = 'Extracted & saved! You can review or edit below.' + saved.storageWarning + saved.cloudWarning;
-              st.statusType = saved.cloudWarning ? 'info' : 'ok';
-
-              if (typeof liveCtx.onDataChanged === 'function') {
-                try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
-              }
+            if (typeof liveCtx.onDataChanged === 'function') {
+              try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
             }
           } catch (e) {
-            st.statusMsg = e && e.message ? e.message : 'Failed to process image.';
+            st.statusMsg = e && e.message ? e.message : 'Failed to save photo.';
             st.statusType = 'error';
           } finally {
             st.busy = false;
             paint();
           }
-        });
-      }
-
-      const manualBtn = target.querySelector('[data-bcr-manual]');
-      if (manualBtn) {
-        manualBtn.addEventListener('click', () => {
-          st.compressed = null;
-          st.thumbDataUrl = '';
-          st.editingRecordId = null;
-          st.editingThumbUrl = '';
-          st.autoSaved = false;
-          st.extracted = normalizeExtracted({ reportDate: localDateStr(), confidence: 'high' });
-          st.apiNotice = '';
-          st.statusMsg = 'Enter your medical record details below and click Confirm & Save.';
-          st.statusType = 'info';
-          paint();
-        });
-      }
-
-      const addTestBtn = target.querySelector('[data-bcr-test-add]');
-      if (addTestBtn) {
-        addTestBtn.addEventListener('click', () => {
-          st.extracted = readEditedForm(target, st);
-          st.extracted.tests.push({ name: '', value: '', unit: '', referenceRange: '' });
-          paint();
-        });
-      }
-
-      target.querySelectorAll('[data-bcr-test-del]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = parseInt(btn.getAttribute('data-bcr-test-del'), 10);
-          st.extracted = readEditedForm(target, st);
-          if (Number.isFinite(idx)) st.extracted.tests.splice(idx, 1);
-          paint();
-        });
-      });
-
-      const addMedBtn = target.querySelector('[data-bcr-med-add]');
-      if (addMedBtn) {
-        addMedBtn.addEventListener('click', () => {
-          st.extracted = readEditedForm(target, st);
-          st.extracted.medicines.push({ name: '', dose: '', frequency: '', duration: '' });
-          paint();
-        });
-      }
-
-      target.querySelectorAll('[data-bcr-med-del]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = parseInt(btn.getAttribute('data-bcr-med-del'), 10);
-          st.extracted = readEditedForm(target, st);
-          if (Number.isFinite(idx)) st.extracted.medicines.splice(idx, 1);
-          paint();
-        });
-      });
-
-      const cancelBtn = target.querySelector('[data-bcr-cancel]');
-      if (cancelBtn) {
-        cancelBtn.addEventListener('click', () => {
-          st.compressed = null;
-          st.thumbDataUrl = '';
-          st.extracted = null;
-          st.editingRecordId = null;
-          st.editingThumbUrl = '';
-          st.autoSaved = false;
-          st.apiNotice = '';
-          st.statusMsg = '';
-          paint();
-        });
-      }
-
-      const confirmBtn = target.querySelector('[data-bcr-confirm]');
-      if (confirmBtn) {
-        confirmBtn.addEventListener('click', async () => {
-          const liveCtx = safeCtx(getCtx);
-          const liveSb = liveCtx.supabaseClient || null;
-          const liveUser = liveCtx.sessionUser || null;
-          const edited = readEditedForm(target, st);
-          const appendMeds = Boolean(target.querySelector('[data-bcr="appendMeds"]')?.checked);
-          const existingRecord = st.editingRecordId
-            ? (st.records || []).find((r) => String(r.id) === String(st.editingRecordId)) || null
-            : null;
-
-          st.busy = true;
-          st.statusMsg = existingRecord ? 'Saving changes…' : 'Saving medical record…';
-          st.statusType = 'info';
-          paint();
-
-          const saved = await persistRecord({
-            edited,
-            compressed: st.compressed,
-            thumbDataUrl: st.thumbDataUrl,
-            existingRecord,
-            liveSb,
-            liveUser,
-            verified: true
-          });
-
-          let medsAddedCount = 0;
-          if (appendMeds && edited.medicines.length) {
-            medsAddedCount = syncNewMedsToLocal(edited);
-          }
-
-          st.busy = false;
-          st.compressed = null;
-          st.thumbDataUrl = '';
-          st.extracted = null;
-          st.editingRecordId = null;
-          st.editingThumbUrl = '';
-          st.autoSaved = false;
-          st.apiNotice = '';
-          st.records = saved.records;
-
-          const extras = [];
-          if (medsAddedCount) extras.push(medsAddedCount + ' new med(s) added');
-
-          if (saved.savedToCloud) {
-            st.statusMsg = (existingRecord ? 'Record updated!' : 'Saved verified record to your 400-day history!')
-              + (extras.length ? ' (' + extras.join(', ') + ')' : '')
-              + saved.storageWarning;
-            st.statusType = 'ok';
-          } else {
-            st.statusMsg = (existingRecord ? 'Record updated locally!' : 'Saved locally to your 400-day history!')
-              + (extras.length ? ' (' + extras.join(', ') + ')' : '')
-              + saved.cloudWarning;
-            st.statusType = saved.cloudWarning ? 'info' : 'ok';
-          }
-
-          if (typeof liveCtx.onDataChanged === 'function') {
-            try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
-          }
-          paint();
         });
       }
 
@@ -1334,34 +781,17 @@
         });
       }
 
-      target.querySelectorAll('[data-bcr-edit]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-bcr-edit');
-          const rec = (st.records || []).find((r) => String(r.id) === String(id));
-          if (!rec) return;
-          st.compressed = null;
-          st.thumbDataUrl = '';
-          st.editingRecordId = rec.id;
-          st.editingThumbUrl = rec.thumb_data_url || '';
-          st.autoSaved = false;
-          st.extracted = recordToExtracted(rec);
-          st.apiNotice = '';
-          st.statusMsg = 'Editing saved record.';
-          st.statusType = 'info';
-          paint();
-        });
-      });
-
-      target.querySelectorAll('[data-bcr-view]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
+      target.querySelectorAll('[data-bcr-view]').forEach((elView) => {
+        elView.addEventListener('click', async () => {
           const liveCtx = safeCtx(getCtx);
           const liveSb = liveCtx.supabaseClient;
-          const id = btn.getAttribute('data-bcr-view');
-          const filePath = btn.getAttribute('data-bcr-path');
+          const id = elView.getAttribute('data-bcr-view');
+          const filePath = elView.getAttribute('data-bcr-path');
           const rec = (st.records || []).find((r) => String(r.id) === String(id));
+          const title = rec ? (rec.title || recordTypeLabel(rec.record_type)) + ' · ' + (rec.record_date || '') : 'Saved Photo';
 
           if (liveSb && filePath) {
-            st.statusMsg = 'Generating secure preview link…';
+            st.statusMsg = 'Opening photo…';
             st.statusType = 'info';
             paint();
             try {
@@ -1372,7 +802,7 @@
                 throw error || new Error('Signed URL unavailable');
               }
               st.previewUrl = data.signedUrl;
-              st.previewTitle = (rec && rec.title ? rec.title : 'Medical Report Photo') + ' (link expires in 5 min)';
+              st.previewTitle = title;
               st.statusMsg = '';
               paint();
               return;
@@ -1383,7 +813,7 @@
 
           if (rec && rec.thumb_data_url) {
             st.previewUrl = rec.thumb_data_url;
-            st.previewTitle = (rec.title || 'Medical Report Photo') + ' (local preview)';
+            st.previewTitle = title;
             st.statusMsg = '';
           } else {
             st.statusMsg = 'Could not load photo preview.';
@@ -1401,7 +831,7 @@
           const id = btn.getAttribute('data-bcr-del');
           const filePath = btn.getAttribute('data-bcr-path');
           if (!id) return;
-          if (!global.confirm || !global.confirm('Delete this medical record permanently?')) return;
+          if (!global.confirm || !global.confirm('Delete this saved photo permanently?')) return;
 
           const rec = (st.records || []).find((r) => String(r.id) === String(id));
           let cloudDelErr = '';
@@ -1420,21 +850,17 @@
                 .eq('user_id', liveUser.id);
               if (error) throw error;
             } catch (e) {
-              cloudDelErr = ' (Removed locally; cloud delete failed.)';
+              cloudDelErr = ' (Removed on this device; cloud delete failed.)';
             }
           }
 
           const remaining = (st.records || []).filter((r) => String(r.id) !== String(id));
           st.records = remaining;
           saveLocalRecords(remaining);
-          if (String(st.editingRecordId || '') === String(id)) {
-            st.editingRecordId = null;
-            st.extracted = null;
-            st.autoSaved = false;
-          }
           st.previewUrl = '';
-          st.statusMsg = 'Medical record deleted.' + cloudDelErr;
-          st.statusType = cloudDelErr ? 'info' : 'ok';
+          st.previewTitle = '';
+          st.statusMsg = 'Photo deleted.' + cloudDelErr;
+          st.statusType = cloudDelErr ? 'warn' : 'ok';
 
           if (typeof liveCtx.onDataChanged === 'function') {
             try { liveCtx.onDataChanged(); } catch (e) { /* ignore callback error */ }
@@ -1456,7 +882,7 @@
         saveLocalRecords(merged);
       } catch (e) {
         st.records = loadLocalRecords();
-        st.historyError = 'Could not sync cloud medical records (' + (e && e.message ? e.message : 'check connection / schema') + '). Showing locally saved records.';
+        st.historyError = 'Could not sync cloud photos (' + (e && e.message ? e.message : 'check connection') + '). Showing saved photos on this device.';
       } finally {
         st.loadingHistory = false;
         paint();
