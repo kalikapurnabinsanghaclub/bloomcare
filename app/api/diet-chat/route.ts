@@ -126,11 +126,18 @@ function computeBmi(profile?: UserProfile): number | null {
   return Math.round((w / (hm * hm)) * 10) / 10;
 }
 
+function normalizeDigits(s: string): string {
+  const bn = '০১২৩৪৫৬৭৮৯';
+  const hi = '०१२३४५६७८९';
+  return s.replace(/[০-৯]/g, (d) => String(bn.indexOf(d))).replace(/[०-९]/g, (d) => String(hi.indexOf(d)));
+}
+
 function extractContextFromChat(messages: ChatMessage[], currentPlan?: WeeklyPlan | null) {
-  const allUserText = messages
+  const rawUserText = messages
     .filter((m) => (m?.role ?? 'user') === 'user')
     .map((m) => String(m?.content ?? m?.text ?? ''))
     .join(' \n ');
+  const allUserText = normalizeDigits(rawUserText);
   const lower = allUserText.toLowerCase();
 
   let goal: 'lose' | 'gain' | 'healthy' = 'healthy';
@@ -141,10 +148,15 @@ function extractContextFromChat(messages: ChatMessage[], currentPlan?: WeeklyPla
   if (/\b(pure veg|vegetarian|veg only|নিরামিষ|shakahari)\b/i.test(allUserText)) dietType = 'veg';
   else if (/\b(egg|eggetarian|ডিম)\b/i.test(allUserText) && !/\b(fish|chicken|meat|মাছ|মাংস)\b/i.test(allUserText)) dietType = 'egg';
 
-  const budgetMatch = allUserText.match(/(?:₹|rs\.?|rupees?|টাকা|budget)\s*(\d{2,4})|(\d{2,4})\s*(?:₹|rs\.?|rupees?|টাকা|\/day|per day)/i);
-  const parsedBudget = budgetMatch ? Number(budgetMatch[1] || budgetMatch[2]) : NaN;
-  const budget = Number.isFinite(parsedBudget) && parsedBudget >= 30
-    ? parsedBudget
+  const budgetRe = /(?:₹|rs\.?|rupees?|টাকা|বাজেট|बजट|budget)\s*(?:to|হবে|করো|করে|করুন|karo|kar\s*do|=|:)?\s*(\d{2,4})|(\d{2,4})\s*(?:₹|rs\.?|rupees?|টাকা|বাজেট|बजट|\/day|per day)/gi;
+  let lastParsedBudget = NaN;
+  let bm: RegExpExecArray | null;
+  while ((bm = budgetRe.exec(allUserText)) !== null) {
+    const val = Number(bm[1] || bm[2]);
+    if (Number.isFinite(val) && val >= 30) lastParsedBudget = val;
+  }
+  const budget = Number.isFinite(lastParsedBudget) && lastParsedBudget >= 30
+    ? lastParsedBudget
     : currentPlan?.budgetPerDay || 120;
 
   const monthMatch = allUserText.match(/(\d{1,2})\s*(?:month|months|মাস|mahine)/i);
@@ -152,7 +164,7 @@ function extractContextFromChat(messages: ChatMessage[], currentPlan?: WeeklyPla
   const months = Number.isFinite(parsedMonths) ? Math.max(2, parsedMonths) : currentPlan?.months || 2;
 
   const removedSlots = new Set<string>(currentPlan?.removedSlots || []);
-  const lastMsg = (messages.filter((m) => (m?.role ?? 'user') === 'user').pop()?.content ?? '').toLowerCase();
+  const lastMsg = normalizeDigits(messages.filter((m) => (m?.role ?? 'user') === 'user').pop()?.content ?? '').toLowerCase();
 
   const checkRemove = (pattern: RegExp, slot: string) => {
     if (pattern.test(lower)) removedSlots.add(slot);
@@ -344,6 +356,14 @@ If you are just asking an initial question and not generating a plan yet, omit "
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   for (const model of models) {
     try {
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.5,
+        maxOutputTokens: 4096,
+        responseMimeType: 'application/json',
+      };
+      if (model.startsWith('gemini-2.5-')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
@@ -352,24 +372,35 @@ If you are just asking an initial question and not generating a plan yet, omit "
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents,
-            generationConfig: {
-              temperature: 0.5,
-              maxOutputTokens: 3500,
-              responseMimeType: 'application/json',
-            },
+            generationConfig,
           }),
-          signal: AbortSignal.timeout(18000),
+          signal: AbortSignal.timeout(22000),
         }
       );
       if (!res.ok) continue;
       const data = await res.json();
-      const rawText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+        ? data.candidates[0].content.parts
+        : [];
+      const joined = parts
+        .filter((p: { thought?: boolean; text?: string }) => p && !p.thought && typeof p.text === 'string')
+        .map((p: { text: string }) => p.text)
+        .join('')
+        .trim();
+      const rawText = joined.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
       if (!rawText) continue;
       const parsed = JSON.parse(rawText);
       if (parsed && typeof parsed.reply === 'string') {
+        const weeklyPlan = parsed.weeklyPlan && Array.isArray(parsed.weeklyPlan.days)
+          ? {
+              ...parsed.weeklyPlan,
+              budgetPerDay: Number(parsed.weeklyPlan.budgetPerDay) || fallbackPlan.budgetPerDay,
+              months: Number(parsed.weeklyPlan.months) || fallbackPlan.months,
+            }
+          : undefined;
         return {
           reply: parsed.reply,
-          weeklyPlan: parsed.weeklyPlan && Array.isArray(parsed.weeklyPlan.days) ? parsed.weeklyPlan : undefined,
+          weeklyPlan,
           askToApply: Boolean(parsed.askToApply),
         };
       }

@@ -2720,8 +2720,8 @@ async function sendDietMessage() {
   renderDietChat();
 
   const t = DIET_CHAT_I18N[dpState.lang || 'english'];
-  const prevBudget = Number(dpState.currentPlan && (dpState.currentPlan.dailyBudget || dpState.currentPlan.budget)) || null;
-  const budgetMentioned = /(budget|বাজেট|बजट|₹|rs\.?|inr|taka|টাকা)/i.test(txt) && /\d/.test(txt);
+  const prevBudget = Number(dpState.currentPlan && (dpState.currentPlan.budgetPerDay || dpState.currentPlan.dailyBudget || dpState.currentPlan.budget)) || null;
+  const budgetMentioned = /(budget|বাজেট|बजट|₹|rs\.?|inr|taka|টাকা)/i.test(txt) && /[\d০-৯०-९]/.test(txt);
   N('dp-load-txt').textContent = t.loading;
   N('dp-load').classList.add('show');
   try {
@@ -2743,7 +2743,7 @@ async function sendDietMessage() {
       renderDietChat();
     }
     if (data.weeklyPlan) {
-      const nextBudget = Number(data.weeklyPlan.dailyBudget || data.weeklyPlan.budget) || null;
+      const nextBudget = Number(data.weeklyPlan.budgetPerDay || data.weeklyPlan.dailyBudget || data.weeklyPlan.budget) || null;
       const budgetChanged = budgetMentioned || (nextBudget !== null && nextBudget !== prevBudget);
       dpState.currentPlan = data.weeklyPlan;
       renderWeeklyPlanView();
