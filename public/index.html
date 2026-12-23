@@ -2334,11 +2334,31 @@ function mealTot(items){
   },{cal:0,protein:0,iron:0,calcium:0,vitC:0,folate:0,fiber:0});
 }
 
+function getMealsDoneMap(){
+  const today=localDateStr();
+  try{
+    const all=JSON.parse(localStorage.getItem('bc_meals_done')||'{}')||{};
+    return (all[today]&&typeof all[today]==='object')?all[today]:{};
+  }catch(_){return{};}
+}
+function toggleMealDone(key,ev){
+  if(ev&&typeof ev.stopPropagation==='function')ev.stopPropagation();
+  const today=localDateStr();
+  let all={};
+  try{all=JSON.parse(localStorage.getItem('bc_meals_done')||'{}')||{};}catch(_){all={};}
+  if(!all[today]||typeof all[today]!=='object')all[today]={};
+  const next=!all[today][key];
+  all[today][key]=next;
+  try{localStorage.setItem('bc_meals_done',JSON.stringify(all));}catch(_){}
+  renderMeals();
+  if(next)notify(`✅ ${MEALS[key]?.name||key} marked done!`);
+}
 function renderMeals(){
-  const log=N('meallog');let allTot={cal:0,protein:0,iron:0,calcium:0,vitC:0,folate:0,fiber:0};let any=false;
+  const log=N('meallog');const doneMap=getMealsDoneMap();let allTot={cal:0,protein:0,iron:0,calcium:0,vitC:0,folate:0,fiber:0};let any=false;
   log.innerHTML=Object.entries(MEALS).map(([key,meal])=>{
     if(!meal.items.length)return'';
     any=true;
+    const isDone=Boolean(doneMap[key]);
     const tot=mealTot(meal.items);
     Object.keys(allTot).forEach(k=>allTot[k]+=tot[k]);
     const rows=meal.items.map(item=>`
@@ -2346,13 +2366,16 @@ function renderMeals(){
         <div><div class="fi-n">${escapeHtml(item.name)}</div><div class="fi-d">${item.grams}g · 🥩${item.protein}g · 🩸${item.iron}mg · 🦴${item.calcium}mg calcium</div></div>
         <div style="display:flex;align-items:center"><div class="fi-c">${item.cal}kcal</div><button class="fidel" onclick="removeFood('${key}',${Number(item.id)})">✕</button></div>
       </div>`).join('');
-    return`<div class="card">
+    return`<div class="card"${isDone?' style="opacity:.82;border-color:#A7F3D0"':''}>
       <div class="meal-hdr" onclick="this.nextElementSibling.classList.toggle('open')">
         <div style="display:flex;align-items:center;gap:7px">
           <span style="font-size:18px">${meal.icon}</span>
-          <div><div style="font-weight:700;font-size:13px;color:var(--text)">${meal.name}</div><div style="font-size:10.5px;color:var(--muted)">${meal.time} · ${meal.items.length} item${meal.items.length>1?'s':''}</div></div>
+          <div><div style="font-weight:700;font-size:13px;color:var(--text)${isDone?';text-decoration:line-through;opacity:.75':''}">${meal.name}</div><div style="font-size:10.5px;color:var(--muted)">${meal.time} · ${meal.items.length} item${meal.items.length>1?'s':''}</div></div>
         </div>
-        <span style="background:linear-gradient(135deg,var(--amber),#E07B2A);color:#fff;padding:3px 9px;border-radius:50px;font-size:10.5px;font-weight:700">${Math.round(tot.cal)} kcal</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" onclick="toggleMealDone('${key}',event)" style="border:1.5px solid ${isDone?'#2C9E78':'#CBE6DC'};background:${isDone?'#E6FAF5':'#fff'};color:${isDone?'#1F6B5E':'#4A6B62'};padding:3px 10px;border-radius:50px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap">${isDone?'✓ Done':'Done'}</button>
+          <span style="background:linear-gradient(135deg,var(--amber),#E07B2A);color:#fff;padding:3px 9px;border-radius:50px;font-size:10.5px;font-weight:700">${Math.round(tot.cal)} kcal</span>
+        </div>
       </div>
       <div class="meal-body open">${rows}</div>
     </div>`;
