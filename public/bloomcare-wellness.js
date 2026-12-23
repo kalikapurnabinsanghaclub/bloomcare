@@ -67,6 +67,32 @@
     return document.getElementById(containerId);
   }
 
+  function getMedKey(m, idx) {
+    if (m == null) return String(idx ?? '');
+    return String(m.id ?? m.name ?? idx ?? '');
+  }
+
+  function isMedTaken(medKey, dateStr) {
+    const d = dateStr || localDateStr();
+    const todayMap = getMedTakenMap(d);
+    return Boolean(todayMap[String(medKey)]);
+  }
+
+  function toggleMedTaken(medKey, checked, dateStr) {
+    const d = dateStr || localDateStr();
+    const k = String(medKey);
+    const store = readJson('bc_med_taken', {});
+    const safeStore = store && typeof store === 'object' ? store : {};
+    if (!safeStore[d] || typeof safeStore[d] !== 'object') safeStore[d] = {};
+    const nextVal = typeof checked === 'boolean' ? checked : !Boolean(safeStore[d][k]);
+    safeStore[d][k] = nextVal;
+    writeJson('bc_med_taken', safeStore);
+    if (typeof global.onBloomCareWellnessChange === 'function') {
+      global.onBloomCareWellnessChange();
+    }
+    return nextVal;
+  }
+
   function getMedTakenMap(dateStr) {
     const all = readJson('bc_med_taken', {});
     return (all && typeof all === 'object' && all[dateStr]) ? all[dateStr] : {};
@@ -170,15 +196,16 @@
     const mealPts = Math.min(35, Math.round((mealCount / 4) * 35));
 
     const meds = Array.isArray(st.meds) ? st.meds : readJson('bc_meds', []);
+    const activeMeds = meds.filter(function (m) { return m && !m.completed; });
     const today = localDateStr();
     const takenMap = getMedTakenMap(today);
     let medPts = 30;
     let medTakenCount = 0;
-    if (meds.length > 0) {
-      medTakenCount = meds.filter(function (m) {
-        return Boolean(takenMap[String(m.id ?? m.name)]);
+    if (activeMeds.length > 0) {
+      medTakenCount = activeMeds.filter(function (m) {
+        return Boolean(takenMap[getMedKey(m)]);
       }).length;
-      medPts = Math.round((medTakenCount / meds.length) * 30);
+      medPts = Math.round((medTakenCount / activeMeds.length) * 30);
     }
 
     const totalScore = Math.max(0, Math.min(100, waterPts + mealPts + medPts));
@@ -351,72 +378,11 @@
     }
   }
 
-  // 3. Today's Medicine Taken Checklist
-  function renderMedTakenChecklist(containerId, meds) {
+  // 3. Today's Medicine Taken Checklist (moved inline into "My Medicines" rows)
+  // Kept as a clearing no-op so existing callers never throw and no duplicate card renders.
+  function renderMedTakenChecklist(containerId) {
     const el = getEl(containerId);
-    if (!el) return;
-
-    const list = Array.isArray(meds) ? meds : readJson('bc_meds', []);
-    const today = localDateStr();
-    const allTaken = readJson('bc_med_taken', {});
-    const todayMap = (allTaken && allTaken[today]) ? allTaken[today] : {};
-
-    if (!list.length) {
-      el.innerHTML =
-        '<div class="card">' +
-          '<div class="ct">✅ Today\'s Medicine Checklist</div>' +
-          '<p class="hint" style="margin-bottom:0;">Add medicines above to track your daily doses here.</p>' +
-        '</div>';
-      return;
-    }
-
-    const takenCount = list.filter(function (m) {
-      return Boolean(todayMap[String(m.id ?? m.name)]);
-    }).length;
-
-    const rowsHtml = list.map(function (m, idx) {
-      const key = String(m.id ?? m.name ?? idx);
-      const checked = Boolean(todayMap[key]);
-      const timesText = Array.isArray(m.times) && m.times.length
-        ? m.times.map(function (t) { return (t.label ? t.label + ' ' : '') + (t.time || ''); }).join(', ')
-        : (m.freq || 'Daily');
-
-      return (
-        '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:8px;border-radius:12px;border:1.5px solid ' + (checked ? '#6ECDB5' : 'rgba(200,150,190,.25)') + ';background:' + (checked ? '#E6FAF5' : 'rgba(255,255,255,.75)') + ';cursor:pointer;text-transform:none;letter-spacing:0;">' +
-          '<div style="min-width:0;">' +
-            '<div style="font-size:13.5px;font-weight:700;color:#3D2040;' + (checked ? 'text-decoration:line-through;opacity:.75;' : '') + '">' + escapeHtml(m.name) + '</div>' +
-            '<div style="font-size:11px;color:#9A7B9E;">' + escapeHtml(timesText) + '</div>' +
-          '</div>' +
-          '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
-            '<span style="font-size:11.5px;font-weight:700;color:' + (checked ? '#1F6B5E' : '#9A7B9E') + ';">' + (checked ? 'Taken ✅' : 'Mark taken') + '</span>' +
-            '<input type="checkbox" data-med-key="' + escapeHtml(key) + '" ' + (checked ? 'checked' : '') + ' style="width:18px;height:18px;margin:0;accent-color:#3DADA8;cursor:pointer;" />' +
-          '</div>' +
-        '</label>'
-      );
-    }).join('');
-
-    el.innerHTML =
-      '<div class="card">' +
-        '<div class="ct" style="justify-content:space-between;">' +
-          '<span>✅ Today\'s Medicine Checklist</span>' +
-          '<span style="font-family:\'DM Sans\',sans-serif;font-size:11.5px;font-weight:700;color:#1F6B5E;background:#E6FAF5;padding:3px 10px;border-radius:50px;">' + takenCount + ' / ' + list.length + ' taken</span>' +
-        '</div>' +
-        rowsHtml +
-      '</div>';
-
-    el.querySelectorAll('input[type="checkbox"][data-med-key]').forEach(function (cb) {
-      cb.addEventListener('change', function () {
-        const key = cb.getAttribute('data-med-key');
-        const store = readJson('bc_med_taken', {});
-        if (!store[today] || typeof store[today] !== 'object') store[today] = {};
-        store[today][key] = cb.checked;
-        writeJson('bc_med_taken', store);
-        renderMedTakenChecklist(containerId, list);
-        if (typeof global.onBloomCareWellnessChange === 'function') {
-          global.onBloomCareWellnessChange();
-        }
-      });
-    });
+    if (el) el.innerHTML = '';
   }
 
   // 4. Doctor Quick-Call & Nearby Emergency Finder
@@ -454,12 +420,138 @@
       '</div>';
   }
 
+  function normalizeReportDate(val) {
+    if (!val) return '';
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(val).trim());
+    return m ? m[1] : '';
+  }
+
+  function formatReportType(typeVal) {
+    const t = String(typeVal || 'lab').toLowerCase();
+    if (t === 'prescription' || t === 'rx') return 'Prescription';
+    if (t === 'visit') return 'Doctor Visit';
+    if (t === 'other') return 'Medical Report';
+    return 'Lab Report';
+  }
+
+  function formatReportVitals(r) {
+    if (!r || typeof r !== 'object') return '';
+    const parts = [];
+    const v = (r.vitals && typeof r.vitals === 'object') ? r.vitals : r;
+    const hb = v.hb ?? v.hemoglobin ?? r.hb;
+    const tsh = v.tsh ?? r.tsh;
+    const sugar = v.sugar ?? v.bloodSugar ?? v.blood_sugar ?? r.sugar ?? r.bloodSugar;
+    const sysVal = v.bpSys ?? v.systolic ?? v.sys ?? r.bpSys ?? r.systolic ?? r.sys;
+    const diaVal = v.bpDia ?? v.diastolic ?? v.dia ?? r.bpDia ?? r.diastolic ?? r.dia;
+    const bp = v.bp || r.bp || (sysVal != null && sysVal !== '' ? sysVal + (diaVal != null && diaVal !== '' ? '/' + diaVal : '') : '');
+    const weight = v.weight ?? r.weight;
+
+    if (hb != null && hb !== '') parts.push('Hb: ' + hb + ' g/dL');
+    if (tsh != null && tsh !== '') parts.push('TSH: ' + tsh + ' mIU/L');
+    if (sugar != null && sugar !== '') parts.push('Sugar: ' + sugar);
+    if (bp) parts.push('BP: ' + bp);
+    if (weight != null && weight !== '') parts.push('Wt: ' + weight + ' kg');
+
+    const tests = Array.isArray(r.tests) ? r.tests : (Array.isArray(r.results) ? r.results : []);
+    tests.forEach(function (t) {
+      if (!t) return;
+      if (typeof t === 'string') {
+        if (t.trim()) parts.push(t.trim());
+      } else if (typeof t === 'object' && (t.name || t.test)) {
+        const label = String(t.name || t.test).trim();
+        const val = t.value != null && t.value !== '' ? String(t.value).trim() : '';
+        const unit = t.unit ? ' ' + String(t.unit).trim() : '';
+        const ref = t.referenceRange ? ' [ref ' + String(t.referenceRange).trim() + ']' : '';
+        const flag = t.flag || t.status ? ' (' + String(t.flag || t.status).trim() + ')' : '';
+        parts.push(label + (val ? ': ' + val + unit : '') + ref + flag);
+      }
+    });
+
+    return parts.join(' · ');
+  }
+
+  function collectRecentReports(days) {
+    const windowDays = Number(days) || 90;
+    const today = localDateStr();
+    const cutoff = addDays(today, -windowDays);
+    const seen = Object.create(null);
+    const collected = [];
+
+    function pushReport(raw, defaultType) {
+      if (!raw || typeof raw !== 'object') return;
+      const dateStr = normalizeReportDate(raw.reportDate || raw.record_date || raw.date || raw.created_at || raw.createdAt);
+      if (!dateStr || dateStr < cutoff) return;
+
+      const data = raw.extracted_data && typeof raw.extracted_data === 'object'
+        ? raw.extracted_data
+        : (raw.extracted && typeof raw.extracted === 'object' ? raw.extracted : {});
+
+      const recordType = raw.recordType || raw.record_type || raw.type || data.recordType || defaultType || 'lab';
+      const title = String(raw.title || data.title || formatReportType(recordType)).trim();
+      const doctorName = String(raw.doctorName || raw.doctor_name || data.doctorName || '').trim();
+      const hospitalName = String(raw.hospitalName || raw.hospital_name || data.hospitalName || '').trim();
+      const summary = String(raw.findingsSummary || data.findingsSummary || raw.summary || raw.notes || raw.diagnosis || data.summary || data.diagnosis || data.notes || '').trim();
+      const vitals = (raw.vitals && typeof raw.vitals === 'object') ? raw.vitals : (data.vitals && typeof data.vitals === 'object' ? data.vitals : null);
+      const tests = Array.isArray(raw.tests) ? raw.tests : (Array.isArray(raw.results) ? raw.results : (Array.isArray(data.tests) ? data.tests : (Array.isArray(data.results) ? data.results : [])));
+      const medicines = Array.isArray(raw.medicines) ? raw.medicines : (Array.isArray(data.medicines) ? data.medicines : []);
+
+      const dedupeKey = raw.id
+        ? 'id:' + String(raw.id)
+        : 'sig:' + dateStr + '|' + String(recordType).toLowerCase() + '|' + title.toLowerCase();
+      if (seen[dedupeKey]) return;
+      seen[dedupeKey] = true;
+
+      collected.push({
+        date: dateStr,
+        type: formatReportType(recordType),
+        title: title,
+        doctorName: doctorName,
+        hospitalName: hospitalName,
+        summary: summary,
+        vitalsText: formatReportVitals({
+          vitals: vitals,
+          hb: raw.hb,
+          tsh: raw.tsh,
+          sugar: raw.sugar ?? raw.bloodSugar,
+          bp: raw.bp,
+          sys: raw.sys ?? raw.systolic,
+          dia: raw.dia ?? raw.diastolic,
+          weight: raw.weight,
+          tests: tests
+        }),
+        medicines: medicines
+      });
+    }
+
+    try {
+      if (global.BloomCareRecords && typeof global.BloomCareRecords.getRecentReports === 'function') {
+        const fromApi = global.BloomCareRecords.getRecentReports(windowDays);
+        if (Array.isArray(fromApi)) {
+          fromApi.forEach(function (r) { pushReport(r, 'lab'); });
+        }
+      }
+    } catch (_) {}
+
+    const cachedRecords = readJson('bc_medical_records', []);
+    if (Array.isArray(cachedRecords)) {
+      cachedRecords.forEach(function (r) { pushReport(r, 'lab'); });
+    }
+
+    const legacyLabs = readJson('bc_labs', []);
+    const labsArr = Array.isArray(legacyLabs) ? legacyLabs : (legacyLabs && typeof legacyLabs === 'object' ? [legacyLabs] : []);
+    labsArr.forEach(function (l) { pushReport(l, 'lab'); });
+
+    collected.sort(function (a, b) {
+      return String(b.date).localeCompare(String(a.date));
+    });
+    return collected;
+  }
+
   // 5. Print-Friendly Doctor Report
   function printDoctorReport(prof, meds, meals, water) {
     const p = prof || readJson('bc_prof', {}) || {};
     const mList = Array.isArray(meds) ? meds : readJson('bc_meds', []);
     const conds = readJson('bc_cond', []);
-    const labs = readJson('bc_labs', []);
     const doc = readJson('bc_doc', null);
     const today = localDateStr();
     const takenMap = getMedTakenMap(today);
@@ -497,23 +589,50 @@
     const wMl = Number(water && (water.ml ?? water.wMl ?? water)) || 0;
     const wGoal = Number(water && (water.goal ?? water.wGoal)) || Number(readJson('bc_wg', 2000)) || 2000;
 
-    const labsArr = Array.isArray(labs) ? labs : (labs && typeof labs === 'object' ? [labs] : []);
-    const labsHtml = labsArr.length
-      ? '<table><thead><tr><th>Date</th><th>Hb (g/dL)</th><th>TSH (mIU/L)</th><th>Blood Sugar</th><th>BP</th></tr></thead><tbody>' +
-          labsArr.slice(-8).map(function (l) {
-            const sysVal = l.sys ?? l.systolic;
-            const diaVal = l.dia ?? l.diastolic;
-            const bp = l.bp || (sysVal ? sysVal + '/' + (diaVal ?? '') : '—');
-            return '<tr><td>' + escapeHtml(l.date || '—') + '</td><td>' + escapeHtml(l.hb ?? '—') + '</td><td>' + escapeHtml(l.tsh ?? '—') + '</td><td>' + escapeHtml(l.sugar ?? l.bloodSugar ?? '—') + '</td><td>' + escapeHtml(bp) + '</td></tr>';
+    const recentReports = collectRecentReports(90);
+    const reportsHtml = recentReports.length
+      ? '<table><thead><tr><th>Date</th><th>Type</th><th>Title &amp; Provider</th><th>Vitals / Test Values</th><th>Summary &amp; Medicines</th></tr></thead><tbody>' +
+          recentReports.map(function (r) {
+            const provider = [r.doctorName ? 'Dr. ' + r.doctorName : '', r.hospitalName].filter(Boolean).join(' · ');
+            const titleCell = '<b>' + escapeHtml(r.title || r.type) + '</b>' + (provider ? '<div class="muted">' + escapeHtml(provider) + '</div>' : '');
+            const medParts = Array.isArray(r.medicines)
+              ? r.medicines.map(function (m) {
+                  if (!m) return '';
+                  if (typeof m === 'string') return m.trim();
+                  const name = String(m.name || '').trim();
+                  const meta = [m.dose, m.frequency, m.duration].map(function (x) { return String(x || '').trim(); }).filter(Boolean).join(' ');
+                  return name + (meta ? ' (' + meta + ')' : '');
+                }).filter(Boolean)
+              : [];
+            const summaryLines = [];
+            if (r.summary) summaryLines.push(escapeHtml(r.summary));
+            if (medParts.length) summaryLines.push('<b>Rx:</b> ' + escapeHtml(medParts.join(', ')));
+            return '<tr>' +
+              '<td style="white-space:nowrap;">' + escapeHtml(r.date) + '</td>' +
+              '<td style="white-space:nowrap;">' + escapeHtml(r.type) + '</td>' +
+              '<td>' + titleCell + '</td>' +
+              '<td>' + (r.vitalsText ? escapeHtml(r.vitalsText) : '—') + '</td>' +
+              '<td>' + (summaryLines.length ? summaryLines.join('<br>') : '—') + '</td>' +
+            '</tr>';
           }).join('') +
         '</tbody></table>'
-      : '<p class="muted">No lab reports recorded.</p>';
+      : '<p class="muted">No test reports recorded in the last 3 months.</p>';
 
+    const activeMedsList = mList.filter(function (m) { return m && !m.completed; });
+    const completedMedsList = mList.filter(function (m) { return m && m.completed; });
     const medsHtml = mList.length
-      ? '<ul>' + mList.map(function (m) {
-          const taken = takenMap[String(m.id ?? m.name)] ? ' [Taken today]' : '';
-          return '<li><b>' + escapeHtml(m.name) + '</b> — ' + escapeHtml(m.freq || '') + (m.notes ? ' (' + escapeHtml(m.notes) + ')' : '') + escapeHtml(taken) + '</li>';
-        }).join('') + '</ul>'
+      ? (activeMedsList.length
+          ? '<ul>' + activeMedsList.map(function (m) {
+              const taken = takenMap[getMedKey(m)] ? ' [Taken today]' : '';
+              return '<li><b>' + escapeHtml(m.name) + '</b> — ' + escapeHtml(m.freq || '') + (m.notes ? ' (' + escapeHtml(m.notes) + ')' : '') + escapeHtml(taken) + '</li>';
+            }).join('') + '</ul>'
+          : '<p class="muted">No active medicines.</p>') +
+        (completedMedsList.length
+          ? '<p class="muted" style="margin:8px 0 4px;"><b>Completed Courses</b></p><ul>' + completedMedsList.map(function (m) {
+              const doneDate = m.completedAt ? ' · Completed ' + String(m.completedAt).slice(0, 10) : '';
+              return '<li><b>' + escapeHtml(m.name) + '</b> — ' + escapeHtml(m.freq || '') + (m.notes ? ' (' + escapeHtml(m.notes) + ')' : '') + ' [Course Complete' + escapeHtml(doneDate) + ']</li>';
+            }).join('') + '</ul>'
+          : '')
       : '<p class="muted">No medicines listed.</p>';
 
     const condHtml = Array.isArray(conds) && conds.length
@@ -556,7 +675,7 @@
         '<div class="box"><b>Last Period:</b> ' + escapeHtml(lastPeriod) + '</div>' +
       '</div>' +
       '<h2>Medical Conditions</h2><p>' + condHtml + '</p>' +
-      '<h2>Lab Reports</h2>' + labsHtml +
+      '<h2>Test Reports &amp; Prescriptions (Last 3 Months)</h2>' + reportsHtml +
       '<h2>Medicines</h2>' + medsHtml +
       '<h2>Today\'s Nutrition &amp; Hydration</h2>' +
       '<p><b>Water:</b> ' + escapeHtml(wMl) + ' / ' + escapeHtml(wGoal) + ' ml</p>' +
@@ -739,6 +858,9 @@
 
   global.BloomCareWellness = {
     escapeHtml: escapeHtml,
+    getMedKey: getMedKey,
+    isMedTaken: isMedTaken,
+    toggleMedTaken: toggleMedTaken,
     renderWellnessDashboard: renderWellnessDashboard,
     renderWeightChart: renderWeightChart,
     renderMedTakenChecklist: renderMedTakenChecklist,

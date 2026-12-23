@@ -2,6 +2,7 @@
   'use strict';
 
   const WATER_REM_KEY = 'bc_water_rem';
+  const WATER_GOAL_KEY = 'bc_wg';
   const WATER_LAST_KEY = 'bc_water_rem_last';
   const WATER_HIST_KEY = 'bc_water_hist';
   const MED_REM_KEY = 'bc_med_rem';
@@ -117,6 +118,16 @@
     const day = parseInt(parts[2], 10);
     if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(day)) return dateStr;
     return day + ' ' + (MONTH_NAMES[m] || '') + ' ' + y;
+  }
+
+  function getSavedWaterGoal() {
+    try {
+      const raw = global.localStorage.getItem(WATER_GOAL_KEY);
+      if (raw === null || raw === '') return null;
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 0) return Math.round(n);
+    } catch (e) {}
+    return null;
   }
 
   function getWaterReminderConfig() {
@@ -301,7 +312,7 @@
     const fired = getMedFiredMap(today);
 
     meds.forEach(function (m, idx) {
-      if (!m || !Array.isArray(m.times) || !m.times.length) return;
+      if (!m || m.completed || !Array.isArray(m.times) || !m.times.length) return;
       const medId = String(m.id ?? m.name ?? idx);
       const medName = String(m.name || 'Medicine');
       m.times.forEach(function (t) {
@@ -336,6 +347,21 @@
     if (!el) return;
 
     const cfg = getWaterReminderConfig();
+    const savedGoal = getSavedWaterGoal();
+    const savedGoalL = savedGoal !== null
+      ? (savedGoal / 1000).toFixed(2).replace(/\.?0+$/, '')
+      : '';
+    const goalBannerHtml = savedGoal !== null
+      ? '<div data-bc-wrem-goal style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;margin-bottom:10px;border-radius:12px;border:1px solid rgba(61,173,168,.35);background:rgba(230,250,245,.65);">' +
+          '<div style="font-size:12px;color:#1F6B5E;">' +
+            '<strong>Daily Goal: ' + escapeHtml(savedGoal) + ' ml (' + escapeHtml(savedGoalL) + ' L)</strong>' +
+            '<div style="font-size:10.5px;color:#3E7D73;margin-top:1px;">Stays unchanged unless you update it.</div>' +
+          '</div>' +
+          '<span style="display:inline-block;padding:2px 9px;border-radius:50px;font-size:10.5px;font-weight:700;background:#E6FAF5;color:#1F6B5E;border:1px solid #6ECDB5;">Saved</span>' +
+        '</div>'
+      : '<div data-bc-wrem-goal style="padding:8px 12px;margin-bottom:10px;border-radius:12px;border:1px dashed rgba(154,123,158,.35);background:rgba(255,255,255,.65);font-size:11.5px;color:#6E5673;">' +
+          'No daily water goal saved yet. Set your goal above and it will stay saved here.' +
+        '</div>';
 
     const presetButtons = WATER_PRESETS.map(function (min) {
       const active = cfg.intervalMin === min;
@@ -357,6 +383,7 @@
           permBadgeHtml() +
         '</div>' +
         '<p class="hint">Set gentle hydration alerts during your active hours.</p>' +
+        goalBannerHtml +
         '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:10px;border-radius:12px;border:1.5px solid ' +
           (cfg.enabled ? '#6ECDB5' : 'rgba(200,150,190,.28)') + ';background:' +
           (cfg.enabled ? '#E6FAF5' : 'rgba(255,255,255,.78)') + ';cursor:pointer;text-transform:none;letter-spacing:0;">' +
@@ -460,98 +487,12 @@
     }
   }
 
-  /* ── 2. Medicine Reminder Settings ── */
+  /* ── 2. Medicine Reminder Settings (UI removed; keep scheduler & API stub) ── */
   function renderMedReminderSettings(containerId, meds) {
-    const list = getMedsList(meds);
+    getMedsList(meds);
     startMedScheduler();
     const el = document.getElementById(containerId);
-    if (!el) return;
-
-    const cfg = getMedReminderConfig();
-    const sampleName = list.length && list[0] && list[0].name ? String(list[0].name) : 'Prenatal Vitamin';
-    const previewMsg = formatMedMessage(cfg.messageTemplate, sampleName);
-
-    el.innerHTML =
-      '<div class="card">' +
-        '<div class="ct" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">' +
-          '<span>\uD83D\uDD14 Medicine Reminder Alerts</span>' +
-          permBadgeHtml() +
-        '</div>' +
-        '<p class="hint">Sends a gentle alert once per scheduled medicine time (HH:MM).</p>' +
-        '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:10px;border-radius:12px;border:1.5px solid ' +
-          (cfg.enabled ? '#E8608A' : 'rgba(200,150,190,.28)') + ';background:' +
-          (cfg.enabled ? '#FFF0F4' : 'rgba(255,255,255,.78)') + ';cursor:pointer;text-transform:none;letter-spacing:0;">' +
-          '<span style="font-size:13px;font-weight:700;color:#3D2040;">Enable Medicine Notifications</span>' +
-          '<input type="checkbox" data-bc-mrem="enabled" ' + (cfg.enabled ? 'checked' : '') +
-            ' style="width:18px;height:18px;margin:0;accent-color:#E8608A;cursor:pointer;" />' +
-        '</label>' +
-        '<div style="margin-bottom:8px;">' +
-          '<label>Notification Message Template <span style="font-weight:400;text-transform:none;">(use <code>{med}</code>)</span></label>' +
-          '<input type="text" maxlength="160" data-bc-mrem="messageTemplate" value="' + escapeHtml(cfg.messageTemplate) + '" ' +
-            'placeholder="' + escapeHtml(DEFAULT_MED_REM.messageTemplate) + '" />' +
-        '</div>' +
-        '<div data-bc-mrem-preview style="font-size:11.5px;color:#7B3B6E;background:rgba(253,232,239,.6);border:1px dashed rgba(232,96,138,.45);border-radius:10px;padding:7px 10px;margin-bottom:12px;">' +
-          'Preview: <strong>' + escapeHtml(previewMsg) + '</strong>' +
-        '</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
-          '<button type="button" data-bc-maction="save" ' +
-            'style="flex:1;min-width:130px;padding:10px 14px;border:none;border-radius:12px;background:linear-gradient(135deg,#E8608A,#C84872);color:#fff;font-weight:700;font-size:13px;cursor:pointer;">' +
-            'Save Settings' +
-          '</button>' +
-          '<button type="button" data-bc-maction="test" ' +
-            'style="flex:1;min-width:130px;padding:10px 14px;border:1.5px solid #E8608A;border-radius:12px;background:#fff;color:#9B2C4D;font-weight:700;font-size:13px;cursor:pointer;">' +
-            'Test Notification' +
-          '</button>' +
-        '</div>' +
-      '</div>';
-
-    const tplInput = el.querySelector('[data-bc-mrem="messageTemplate"]');
-    const previewEl = el.querySelector('[data-bc-mrem-preview]');
-    if (tplInput && previewEl) {
-      tplInput.addEventListener('input', function () {
-        previewEl.innerHTML = 'Preview: <strong>' + escapeHtml(formatMedMessage(tplInput.value, sampleName)) + '</strong>';
-      });
-    }
-
-    const saveBtn = el.querySelector('[data-bc-maction="save"]');
-    if (saveBtn) {
-      saveBtn.addEventListener('click', function () {
-        const enabledEl = el.querySelector('[data-bc-mrem="enabled"]');
-        const next = {
-          enabled: Boolean(enabledEl && enabledEl.checked),
-          messageTemplate: tplInput && tplInput.value.trim()
-            ? tplInput.value.trim()
-            : DEFAULT_MED_REM.messageTemplate
-        };
-        writeStore(MED_REM_KEY, next);
-        startMedScheduler();
-        if (next.enabled) {
-          ensureNotificationPermission().then(function () {
-            if (typeof global.notify === 'function') {
-              global.notify('\uD83D\uDC8A Medicine reminder settings saved');
-            }
-            renderMedReminderSettings(containerId, list);
-          });
-        } else {
-          if (typeof global.notify === 'function') {
-            global.notify('Medicine reminders turned off');
-          }
-          renderMedReminderSettings(containerId, list);
-        }
-      });
-    }
-
-    const testBtn = el.querySelector('[data-bc-maction="test"]');
-    if (testBtn) {
-      testBtn.addEventListener('click', function () {
-        const tpl = tplInput && tplInput.value.trim() ? tplInput.value.trim() : DEFAULT_MED_REM.messageTemplate;
-        const msg = formatMedMessage(tpl, sampleName);
-        ensureNotificationPermission().then(function () {
-          fireReminderNotification('BloomCare Medicine Reminder', msg, 'bc-med-rem-test');
-          renderMedReminderSettings(containerId, list);
-        });
-      });
-    }
+    if (el) el.innerHTML = '';
   }
 
   /* ── 3. Water 2-Day Record (Today & Yesterday ONLY) ── */

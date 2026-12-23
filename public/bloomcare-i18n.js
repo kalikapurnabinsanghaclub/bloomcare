@@ -9,7 +9,6 @@
     profile:   { en: '👤 Profile',   bn: '👤 প্রোফাইল',   hi: '👤 प्रोफ़ाइल' },
     medical:   { en: '🏥 Medical',   bn: '🏥 মেডিকেল',    hi: '🏥 मेडिकल' },
     period:    { en: '🩸 Period',    bn: '🩸 পিরিয়ড',    hi: '🩸 पीरियड' },
-    safe:      { en: '💛 Safe Days', bn: '💛 নিরাপদ দিন', hi: '💛 सुरक्षित दिन' },
     water:     { en: '💧 Water',     bn: '💧 জল',         hi: '💧 पानी' },
     medicine:  { en: '💊 Medicine',  bn: '💊 ওষুধ',       hi: '💊 दवाइयाँ' },
     nutrition: { en: '🍽️ Nutrition', bn: '🍽️ পুষ্টি',     hi: '🍽️ पोषण' }
@@ -36,11 +35,6 @@
       bn: '👨‍⚕️ আমার ডাক্তার',
       hi: '👨‍⚕️ मेरे डॉक्टर'
     },
-    '📋 Prescription / Lab Reports': {
-      en: '📋 Prescription / Lab Reports',
-      bn: '📋 প্রেসক্রিপশন / ল্যাব রিপোর্ট',
-      hi: '📋 प्रिस्क्रिप्शन / लैब रिपोर्ट'
-    },
     '🖨️ Doctor Visit Summary': {
       en: '🖨️ Doctor Visit Summary',
       bn: '🖨️ ডাক্তার দেখানোর সারাংশ',
@@ -55,16 +49,6 @@
       en: '📅 Cycle Calendar',
       bn: '📅 সাইকেল ক্যালেন্ডার',
       hi: '📅 साइकिल कैलेंडर'
-    },
-    "💛 Today's Safety Check": {
-      en: "💛 Today's Safety Check",
-      bn: '💛 আজকের নিরাপত্তা যাচাই',
-      hi: '💛 आज की सुरक्षा जाँच'
-    },
-    '📖 Cycle Phases Guide': {
-      en: '📖 Cycle Phases Guide',
-      bn: '📖 সাইকেল পর্যায় নির্দেশিকা',
-      hi: '📖 साइकिल चरण मार्गदर्शिका'
     },
     '🎯 Set Daily Goal': {
       en: '🎯 Set Daily Goal',
@@ -132,11 +116,6 @@
     '📊 Calculate My Cycle': { en: '📊 Calculate My Cycle', bn: '📊 আমার সাইকেল হিসাব করুন', hi: '📊 मेरा साइकिल गणना करें' },
     '◀ Prev': { en: '◀ Prev', bn: '◀ আগে', hi: '◀ पिछला' },
     'Next ▶': { en: 'Next ▶', bn: 'পরে ▶', hi: 'अगला ▶' },
-    "🔍 Check Today's Status": {
-      en: "🔍 Check Today's Status",
-      bn: '🔍 আজকের অবস্থা দেখুন',
-      hi: '🔍 आज की स्थिति देखें'
-    },
     '💧 Set My Water Goal': { en: '💧 Set My Water Goal', bn: '💧 জলের লক্ষ্য সেট করুন', hi: '💧 पानी का लक्ष्य सेट करें' },
     '🥛 +1 Glass (250ml)': { en: '🥛 +1 Glass (250ml)', bn: '🥛 +১ গ্লাস (২৫০মি.লি.)', hi: '🥛 +1 गिलास (250मि.ली.)' },
     '🍶 +2 Glasses (500ml)': { en: '🍶 +2 Glasses (500ml)', bn: '🍶 +২ গ্লাস (৫০০মি.লি.)', hi: '🍶 +2 गिलास (500मि.ली.)' },

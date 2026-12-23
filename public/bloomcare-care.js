@@ -46,20 +46,6 @@
     return `${mm}:${ss}`;
   }
 
-  function badgeStyle(status) {
-    if (status === 'Normal') {
-      return 'background:#E6FAF5;color:#1F6B5E;border:1px solid #6ECDB5;';
-    }
-    if (status === 'Low') {
-      return 'background:#EEF4FF;color:#1A4A70;border:1px solid #64B5D9;';
-    }
-    return 'background:#FFE8EC;color:#7B3B6E;border:1px solid #E8608A;';
-  }
-
-  function makeBadge(label, status) {
-    return `<span style="display:inline-block;padding:2px 8px;border-radius:50px;font-size:10.5px;font-weight:700;${badgeStyle(status)}">${escapeHtml(label)}: ${escapeHtml(status)}</span>`;
-  }
-
   /* ── 1. Daily Symptom & Mood Log ── */
   function renderSymptomTracker(containerId) {
     const el = document.getElementById(containerId);
@@ -315,155 +301,6 @@
     }
 
     updateDisplay();
-  }
-
-  /* ── 3. Lab Report Tracker ── */
-  function evalLabStatus(type, val, val2) {
-    if (type === 'hb') {
-      if (val < 12.0) return 'Low';
-      if (val > 15.5) return 'High';
-      return 'Normal';
-    }
-    if (type === 'tsh') {
-      if (val < 0.4) return 'Low';
-      if (val > 4.0) return 'High';
-      return 'Normal';
-    }
-    if (type === 'sugar') {
-      if (val < 70) return 'Low';
-      if (val > 140) return 'High';
-      return 'Normal';
-    }
-    if (type === 'bp') {
-      if (val < 90 || val2 < 60) return 'Low';
-      if (val > 120 || val2 > 80) return 'High';
-      return 'Normal';
-    }
-    return 'Normal';
-  }
-
-  function renderLabTracker(containerId) {
-    const el = document.getElementById(containerId);
-    if (!el) return;
-
-    const labs = readStore('bc_labs', []);
-    const today = localDateStr();
-
-    const listHtml = labs.length
-      ? labs
-          .slice(0, 10)
-          .map((item, idx) => {
-            const badges = [];
-            if (Number.isFinite(item.hb)) {
-              badges.push(makeBadge(`Hb ${item.hb} g/dL`, evalLabStatus('hb', item.hb)));
-            }
-            if (Number.isFinite(item.tsh)) {
-              badges.push(makeBadge(`TSH ${item.tsh} mIU/L`, evalLabStatus('tsh', item.tsh)));
-            }
-            if (Number.isFinite(item.sugar)) {
-              badges.push(makeBadge(`Sugar ${item.sugar} mg/dL`, evalLabStatus('sugar', item.sugar)));
-            }
-            if (Number.isFinite(item.sys) && Number.isFinite(item.dia)) {
-              badges.push(makeBadge(`BP ${item.sys}/${item.dia}`, evalLabStatus('bp', item.sys, item.dia)));
-            }
-            return `
-              <div style="background:rgba(255,255,255,.8);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:7px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                  <strong style="font-size:12px;color:var(--plum);">📅 ${escapeHtml(item.date || today)}</strong>
-                  <button type="button" class="btn xs sec" data-bc-lab-del="${idx}">Remove</button>
-                </div>
-                <div style="display:flex;flex-wrap:wrap;gap:5px;">
-                  ${badges.join('')}
-                </div>
-              </div>
-            `;
-          })
-          .join('')
-      : '<div class="hint" style="margin-bottom:0;">No lab reports saved yet. Enter any available values above.</div>';
-
-    el.innerHTML = `
-      <div class="card">
-        <div class="ct">🧪 Lab Report Tracker</div>
-        <p class="hint">Safe reference ranges: Hb 12.0–15.5 g/dL · TSH 0.4–4.0 mIU/L · Sugar 70–140 mg/dL · BP 90–120 / 60–80 mmHg.</p>
-        <div class="row">
-          <div>
-            <label>Date</label>
-            <input type="date" data-bc-lab="date" value="${escapeHtml(today)}">
-          </div>
-          <div>
-            <label>Hemoglobin (Hb g/dL)</label>
-            <input type="number" step="0.1" min="2" max="25" placeholder="e.g. 12.5" data-bc-lab="hb">
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label>Thyroid (TSH mIU/L)</label>
-            <input type="number" step="0.01" min="0" max="100" placeholder="e.g. 2.1" data-bc-lab="tsh">
-          </div>
-          <div>
-            <label>Blood Sugar (mg/dL)</label>
-            <input type="number" step="1" min="20" max="600" placeholder="e.g. 95" data-bc-lab="sugar">
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label>BP Systolic (mmHg)</label>
-            <input type="number" step="1" min="50" max="260" placeholder="e.g. 118" data-bc-lab="sys">
-          </div>
-          <div>
-            <label>BP Diastolic (mmHg)</label>
-            <input type="number" step="1" min="30" max="160" placeholder="e.g. 76" data-bc-lab="dia">
-          </div>
-        </div>
-        <button type="button" class="btn" data-bc-lab-save>Save Lab Report</button>
-        <div data-bc-lab-msg style="margin-top:8px;font-size:12px;color:var(--rose);font-weight:600;"></div>
-        <div style="margin-top:12px;">
-          <label style="margin-bottom:6px;">Saved Lab Reports</label>
-          ${listHtml}
-        </div>
-      </div>
-    `;
-
-    const saveBtn = el.querySelector('[data-bc-lab-save]');
-    if (saveBtn) {
-      saveBtn.addEventListener('click', () => {
-        const date = el.querySelector('[data-bc-lab="date"]')?.value || today;
-        const parseOpt = (sel) => {
-          const raw = (el.querySelector(sel)?.value || '').trim();
-          if (!raw) return null;
-          const n = parseFloat(raw);
-          return Number.isFinite(n) ? n : null;
-        };
-        const hb = parseOpt('[data-bc-lab="hb"]');
-        const tsh = parseOpt('[data-bc-lab="tsh"]');
-        const sugar = parseOpt('[data-bc-lab="sugar"]');
-        const sys = parseOpt('[data-bc-lab="sys"]');
-        const dia = parseOpt('[data-bc-lab="dia"]');
-
-        if (hb === null && tsh === null && sugar === null && (sys === null || dia === null)) {
-          const msgEl = el.querySelector('[data-bc-lab-msg]');
-          if (msgEl) msgEl.textContent = 'Please enter at least one lab value (or both BP systolic & diastolic).';
-          return;
-        }
-
-        const nextLabs = readStore('bc_labs', []);
-        nextLabs.unshift({ date, hb, tsh, sugar, sys, dia });
-        writeStore('bc_labs', nextLabs.slice(0, 30));
-        renderLabTracker(containerId);
-      });
-    }
-
-    el.querySelectorAll('[data-bc-lab-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = parseInt(btn.getAttribute('data-bc-lab-del') || '-1', 10);
-        const nextLabs = readStore('bc_labs', []);
-        if (idx >= 0 && idx < nextLabs.length) {
-          nextLabs.splice(idx, 1);
-          writeStore('bc_labs', nextLabs);
-          renderLabTracker(containerId);
-        }
-      });
-    });
   }
 
   /* ── 4. Maternity, Pregnancy & Postpartum Care ── */
@@ -865,7 +702,6 @@
     escapeHtml,
     renderSymptomTracker,
     renderBreathingTimer,
-    renderLabTracker,
     renderMaternityCare
   };
 })(typeof window !== 'undefined' ? window : globalThis);

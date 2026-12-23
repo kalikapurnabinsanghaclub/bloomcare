@@ -51,13 +51,29 @@ function checkRateLimit(
 
 type RecordType = 'lab' | 'prescription' | 'visit' | 'other';
 type Confidence = 'high' | 'medium' | 'low';
+type TestFlag = 'normal' | 'high' | 'low' | '';
 
 interface ParsedVitals {
   hb: number | null;
+  hemoglobin: number | null;
   tsh: number | null;
   sugar: number | null;
   bpSys: number | null;
+  bpSystolic: number | null;
   bpDia: number | null;
+  bpDiastolic: number | null;
+  pulse: number | null;
+  spo2: number | null;
+  temperature: number | null;
+  weight: number | null;
+}
+
+interface ParsedTestResult {
+  name: string;
+  value: string;
+  unit: string;
+  referenceRange: string;
+  flag: TestFlag;
 }
 
 interface ParsedMedicine {
@@ -70,12 +86,17 @@ interface ParsedMedicine {
 interface ParsedReport {
   recordType: RecordType;
   testName: string;
+  title: string;
   reportDate: string;
   doctorName: string;
   hospitalName: string;
+  diagnosis: string;
   vitals: ParsedVitals;
+  tests: ParsedTestResult[];
   medicines: ParsedMedicine[];
   findingsSummary: string;
+  summary: string;
+  rawText: string;
   unreadableFields: string[];
   confidence: Confidence;
 }
@@ -92,8 +113,15 @@ function extractBearerToken(req: NextRequest): string | null {
 }
 
 async function verifySupabaseUser(token: string): Promise<string | null> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, '');
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
+  const supabaseUrl = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+  )
+    ?.trim()
+    .replace(/\/+$/, '');
+  const supabaseKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )?.trim();
 
   if (!supabaseUrl || !supabaseKey) {
     return null;
@@ -125,7 +153,14 @@ function cleanString(value: unknown, maxLen = 200): string {
 
 function cleanNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
-  const num = Number(value);
+  let num: number;
+  if (typeof value === 'string') {
+    const match = value.trim().match(/^[-+]?\d+(?:\.\d+)?/);
+    if (!match) return null;
+    num = Number(match[0]);
+  } else {
+    num = Number(value);
+  }
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num * 100) / 100;
 }
@@ -134,6 +169,12 @@ function normalizeRecordType(value: unknown): RecordType {
   if (value === 'lab' || value === 'prescription' || value === 'visit' || value === 'other') {
     return value;
   }
+  const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (s.includes('lab') || s.includes('blood') || s.includes('pathology') || s.includes('test')) {
+    return 'lab';
+  }
+  if (s.includes('rx') || s.includes('prescrip')) return 'prescription';
+  if (s.includes('visit') || s.includes('consult') || s.includes('discharge')) return 'visit';
   return 'other';
 }
 
@@ -144,10 +185,20 @@ function normalizeConfidence(value: unknown): Confidence {
   return 'low';
 }
 
+function normalizeTestFlag(value: unknown): TestFlag {
+  const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (s === 'high' || s === 'h' || s === 'elevated') return 'high';
+  if (s === 'low' || s === 'l' || s === 'decreased') return 'low';
+  if (s === 'normal' || s === 'n') return 'normal';
+  return '';
+}
+
 function normalizeDate(value: unknown): string {
   const s = cleanString(value, 32);
   if (!s) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
   return s;
 }
 
@@ -159,6 +210,34 @@ function normalizeParsedReport(raw: unknown): ParsedReport | null {
       ? (obj.vitals as Record<string, unknown>)
       : {};
 
+  const hb = cleanNumber(rawVitals.hb ?? rawVitals.hemoglobin);
+  const tsh = cleanNumber(rawVitals.tsh);
+  const sugar = cleanNumber(rawVitals.sugar ?? rawVitals.glucose ?? rawVitals.bloodSugar);
+  const bpSys = cleanNumber(rawVitals.bpSys ?? rawVitals.bpSystolic);
+  const bpDia = cleanNumber(rawVitals.bpDia ?? rawVitals.bpDiastolic);
+
+  const tests: ParsedTestResult[] = Array.isArray(obj.tests ?? obj.results)
+    ? ((obj.tests ?? obj.results) as unknown[])
+        .slice(0, 40)
+        .map((item) => {
+          const t =
+            item && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : {};
+          return {
+            name: cleanString(t.name ?? t.testName, 120),
+            value:
+              typeof t.value === 'number' && Number.isFinite(t.value)
+                ? String(t.value)
+                : cleanString(t.value ?? t.result, 60),
+            unit: cleanString(t.unit, 40),
+            referenceRange: cleanString(t.referenceRange ?? t.range ?? t.refRange, 80),
+            flag: normalizeTestFlag(t.flag ?? t.status),
+          };
+        })
+        .filter((t) => t.name.length > 0 && (t.value.length > 0 || t.referenceRange.length > 0))
+    : [];
+
   const medicines: ParsedMedicine[] = Array.isArray(obj.medicines)
     ? obj.medicines
         .slice(0, 30)
@@ -169,7 +248,7 @@ function normalizeParsedReport(raw: unknown): ParsedReport | null {
               : {};
           return {
             name: cleanString(m.name, 120),
-            dose: cleanString(m.dose, 80),
+            dose: cleanString(m.dose ?? m.dosage, 80),
             frequency: cleanString(m.frequency, 80),
             duration: cleanString(m.duration, 80),
           };
@@ -184,21 +263,36 @@ function normalizeParsedReport(raw: unknown): ParsedReport | null {
         .filter((f) => f.length > 0)
     : [];
 
+  const title = cleanString(obj.testName || obj.title, 160);
+  const summary = cleanString(obj.findingsSummary || obj.summary, 1000);
+
   return {
     recordType: normalizeRecordType(obj.recordType),
-    testName: cleanString(obj.testName, 160),
+    testName: title,
+    title,
     reportDate: normalizeDate(obj.reportDate),
     doctorName: cleanString(obj.doctorName, 120),
     hospitalName: cleanString(obj.hospitalName, 160),
+    diagnosis: cleanString(obj.diagnosis, 300),
     vitals: {
-      hb: cleanNumber(rawVitals.hb),
-      tsh: cleanNumber(rawVitals.tsh),
-      sugar: cleanNumber(rawVitals.sugar),
-      bpSys: cleanNumber(rawVitals.bpSys),
-      bpDia: cleanNumber(rawVitals.bpDia),
+      hb,
+      hemoglobin: hb,
+      tsh,
+      sugar,
+      bpSys,
+      bpSystolic: bpSys,
+      bpDia,
+      bpDiastolic: bpDia,
+      pulse: cleanNumber(rawVitals.pulse ?? rawVitals.heartRate),
+      spo2: cleanNumber(rawVitals.spo2),
+      temperature: cleanNumber(rawVitals.temperature ?? rawVitals.temp),
+      weight: cleanNumber(rawVitals.weight),
     },
+    tests,
     medicines,
-    findingsSummary: cleanString(obj.findingsSummary, 1000),
+    findingsSummary: summary,
+    summary,
+    rawText: cleanString(obj.rawText, 4000),
     unreadableFields,
     confidence: normalizeConfidence(obj.confidence),
   };
@@ -214,16 +308,31 @@ Return ONLY a valid JSON object matching this exact schema:
 {
   "recordType": "lab" | "prescription" | "visit" | "other",
   "testName": "string (main test/panel name or document title, or empty string)",
+  "title": "string (same as testName)",
   "reportDate": "YYYY-MM-DD (or empty string if not visible)",
   "doctorName": "string (or empty string)",
   "hospitalName": "string (hospital/clinic/lab name, or empty string)",
+  "diagnosis": "string (only if explicitly written on the document, else empty string)",
   "vitals": {
     "hb": number | null (Hemoglobin in g/dL if visible),
     "tsh": number | null (TSH in mIU/L or uIU/mL if visible),
     "sugar": number | null (Blood glucose/sugar in mg/dL if visible),
     "bpSys": number | null (Systolic BP in mmHg if visible),
-    "bpDia": number | null (Diastolic BP in mmHg if visible)
+    "bpDia": number | null (Diastolic BP in mmHg if visible),
+    "pulse": number | null (Heart rate / pulse in bpm if visible),
+    "spo2": number | null (SpO2 % if visible),
+    "temperature": number | null (Temperature if visible),
+    "weight": number | null (Weight in kg if visible)
   },
+  "tests": [
+    {
+      "name": "string (lab parameter name, e.g. Hemoglobin, WBC, HbA1c, Vitamin D)",
+      "value": "string (numeric or text result as printed)",
+      "unit": "string (e.g. g/dL, %, mg/dL)",
+      "referenceRange": "string (e.g. 12.0-15.5, or empty string)",
+      "flag": "normal" | "high" | "low" | ""
+    }
+  ],
   "medicines": [
     {
       "name": "string",
@@ -233,20 +342,72 @@ Return ONLY a valid JSON object matching this exact schema:
     }
   ],
   "findingsSummary": "string (concise factual summary of key visible findings, max 3 sentences, no diagnosis beyond what is written)",
+  "rawText": "string (concise plain-text transcription of the main visible text on the document)",
   "unreadableFields": ["string"],
   "confidence": "high" | "medium" | "low"
 }`;
+}
+
+function extractJsonObject(rawText: string): unknown | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  // 1. Direct parse
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // continue
+  }
+
+  // 2. Strip markdown code fence anywhere in the response
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    try {
+      return JSON.parse(fenceMatch[1].trim());
+    } catch {
+      // continue
+    }
+  }
+
+  // 3. Extract outermost JSON object braces
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+interface ExtractionResult {
+  report: ParsedReport | null;
+  errorCode?: string;
+  errorMessage?: string;
 }
 
 async function extractWithGemini(
   imageBase64: string,
   mimeType: string,
   apiKey: string
-): Promise<ParsedReport | null> {
+): Promise<ExtractionResult> {
   const prompt = buildExtractionPrompt();
+  let lastStatus = 0;
 
   for (const model of GEMINI_MODELS) {
     try {
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.1,
+        maxOutputTokens: 2048,
+        responseMimeType: 'application/json',
+      };
+      if (model.startsWith('gemini-2.5')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
@@ -270,36 +431,60 @@ async function extractWithGemini(
                 ],
               },
             ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
+            generationConfig,
           }),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(25000),
         }
       );
 
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastStatus = res.status;
+        console.error(`[parse-report] Gemini model ${model} returned HTTP ${res.status}`);
+        continue;
+      }
 
       const data = await res.json().catch(() => null);
-      const rawText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText || typeof rawText !== 'string') continue;
+      const parts = data?.candidates?.[0]?.content?.parts;
+      const rawText = Array.isArray(parts)
+        ? parts
+            .filter((p) => p && typeof p.text === 'string' && !p.thought)
+            .map((p) => p.text as string)
+            .join('\n')
+        : '';
+      if (!rawText) {
+        console.error(`[parse-report] Gemini model ${model} returned empty content`);
+        continue;
+      }
 
-      const cleaned = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/```\s*$/i, '')
-        .trim();
-
-      const parsed = JSON.parse(cleaned);
+      const parsed = extractJsonObject(rawText);
       const normalized = normalizeParsedReport(parsed);
-      if (normalized) return normalized;
-    } catch {
-      // Try next model or return fallback response
+      if (normalized) return { report: normalized };
+      console.error(`[parse-report] Gemini model ${model} returned unparseable JSON`);
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : 'UnknownError';
+      console.error(`[parse-report] Gemini model ${model} threw ${errName}`);
     }
   }
 
-  return null;
+  if (lastStatus === 429) {
+    return {
+      report: null,
+      errorCode: 'AI_RATE_LIMITED',
+      errorMessage: 'AI extraction quota reached — please try again shortly or fill fields manually.',
+    };
+  }
+  if (lastStatus === 401 || lastStatus === 403) {
+    return {
+      report: null,
+      errorCode: 'AI_AUTH_ERROR',
+      errorMessage: 'AI extraction service credentials rejected — please fill fields manually.',
+    };
+  }
+  return {
+    report: null,
+    errorCode: lastStatus > 0 ? `AI_HTTP_${lastStatus}` : 'AI_PARSE_FAILED',
+    errorMessage: FALLBACK_MESSAGE,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -337,18 +522,22 @@ export async function POST(req: NextRequest) {
     return jsonResponse({ error: 'Invalid JSON request body' }, 400);
   }
 
-  const mimeType =
-    typeof body?.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+  const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  if (!rawImage) {
+    return jsonResponse({ error: 'Image data is required' }, 400);
+  }
+
+  const dataUrlMatch = rawImage.match(/^data:([^;]+);base64,/i);
+  const rawMime =
+    typeof body?.mimeType === 'string' && body.mimeType.trim()
+      ? body.mimeType.trim().toLowerCase()
+      : (dataUrlMatch?.[1]?.trim().toLowerCase() ?? '');
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   if (!ALLOWED_MIME_TYPES.has(mimeType)) {
     return jsonResponse(
       { error: 'Unsupported image format. Allowed: image/jpeg, image/png, image/webp.' },
       400
     );
-  }
-
-  const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
-  if (!rawImage) {
-    return jsonResponse({ error: 'Image data is required' }, 400);
   }
 
   const strippedBase64 = rawImage.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
@@ -371,15 +560,31 @@ export async function POST(req: NextRequest) {
   }
 
   // 3. Call Gemini Vision API with graceful fallback
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = (
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
+  )?.trim();
   if (!apiKey) {
-    return jsonResponse({ fallback: true, error: FALLBACK_MESSAGE }, 200);
+    return jsonResponse(
+      {
+        fallback: true,
+        code: 'MISSING_API_KEY',
+        error: 'AI extraction service is not configured on the server — please fill fields manually.',
+      },
+      200
+    );
   }
 
-  const extracted = await extractWithGemini(strippedBase64, mimeType, apiKey);
-  if (!extracted) {
-    return jsonResponse({ fallback: true, error: FALLBACK_MESSAGE }, 200);
+  const result = await extractWithGemini(strippedBase64, mimeType, apiKey);
+  if (!result.report) {
+    return jsonResponse(
+      {
+        fallback: true,
+        code: result.errorCode ?? 'AI_EXTRACTION_FAILED',
+        error: result.errorMessage ?? FALLBACK_MESSAGE,
+      },
+      200
+    );
   }
 
-  return jsonResponse({ ...extracted, fallback: false }, 200);
+  return jsonResponse({ ...result.report, fallback: false }, 200);
 }

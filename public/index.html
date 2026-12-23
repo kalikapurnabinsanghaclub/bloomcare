@@ -106,13 +106,24 @@ textarea{resize:vertical;min-height:60px;}
 .wbig span{font-size:12px;color:var(--muted);display:block;margin-top:2px;}
 
 /* ── Medicine ── */
-.med-item{display:flex;align-items:flex-start;gap:10px;padding:11px;background:rgba(123,59,110,.04);border-radius:12px;margin-bottom:8px;border:1.5px solid var(--border);}
-.med-ico{font-size:22px;flex-shrink:0;margin-top:2px;}
-.med-info{flex:1;min-width:0;}
+.med-item{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:11px;background:rgba(123,59,110,.04);border-radius:12px;margin-bottom:8px;border:1.5px solid var(--border);transition:opacity .2s,background .2s,border-color .2s;}
+.med-item.completed{opacity:.7;background:rgba(154,123,158,.06);border-style:dashed;}
+.med-item.completed .med-name{text-decoration:line-through;color:var(--muted);}
+.med-ico{font-size:22px;flex-shrink:0;}
+.med-info{flex:1 1 140px;min-width:0;}
 .med-name{font-size:13.5px;font-weight:700;color:var(--text);}
+.med-name.taken-today{text-decoration:line-through;opacity:.75;}
 .med-sub{font-size:11px;color:var(--muted);margin-top:2px;line-height:1.5;}
 .tpills{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
 .tpill{background:linear-gradient(135deg,rgba(123,59,110,.1),rgba(232,96,138,.07));color:var(--plum);padding:3px 8px;border-radius:50px;font-size:10.5px;font-weight:700;}
+.med-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex-shrink:0;margin-left:auto;}
+.med-taken-pill{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:50px;border:1.5px solid rgba(200,150,190,.35);background:#fff;color:var(--muted);font-size:11px;font-weight:700;cursor:pointer;text-transform:none;letter-spacing:0;margin:0;white-space:nowrap;transition:all .15s;}
+.med-taken-pill.on{background:#E6FAF5;border-color:#6ECDB5;color:#1F6B5E;}
+.med-taken-pill input{width:15px;height:15px;margin:0;accent-color:#3DADA8;cursor:pointer;}
+.med-done-btn{border:1.5px solid #F0C36D;background:#FFF8E7;color:#8A5A00;padding:5px 9px;border-radius:50px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;transition:all .15s;}
+.med-done-btn:hover{background:#FFEFCA;}
+.med-done-btn.done{border-color:rgba(154,123,158,.35);background:rgba(255,255,255,.8);color:var(--plum);}
+.med-done-hdr{display:flex;align-items:center;gap:6px;margin:14px 0 8px;padding-top:10px;border-top:1.5px dashed var(--border);font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;}
 .mdel{background:none;border:none;color:var(--rose-l);font-size:16px;cursor:pointer;padding:3px;flex-shrink:0;}
 .mdel:hover{color:var(--rose);}
 .badge{display:inline-block;padding:2px 7px;border-radius:50px;font-size:10px;font-weight:700;background:rgba(232,96,138,.12);color:var(--rose);margin-left:5px;}
@@ -127,11 +138,6 @@ textarea{resize:vertical;min-height:60px;}
 .pico{font-size:20px;}
 .plbl{font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.3px;}
 .pval{font-size:13.5px;font-weight:600;color:var(--text);}
-
-/* ── Prescription upload ── */
-.upload{border:2px dashed var(--rose-l);border-radius:14px;padding:22px;text-align:center;cursor:pointer;background:rgba(232,96,138,.03);transition:all .2s;}
-.upload:hover{background:var(--rose-p);border-color:var(--rose);}
-.upload input{display:none;}
 
 /* ── Nutrition food search ── */
 .fsw{position:relative;}
@@ -345,7 +351,6 @@ body { top: 0 !important; position: static !important; }
   <div class="tab active" onclick="ST('profile')">👤 Profile</div>
   <div class="tab" onclick="ST('medical')">🏥 Medical</div>
   <div class="tab" onclick="ST('period')">🩸 Period</div>
-  <div class="tab" onclick="ST('safe')">💛 Safe Days</div>
   <div class="tab" onclick="ST('water')">💧 Water</div>
   <div class="tab" onclick="ST('medicine')">💊 Medicine</div>
   <div class="tab" onclick="ST('nutrition')">🍽️ Nutrition</div>
@@ -423,19 +428,8 @@ body { top: 0 !important; position: static !important; }
     <div id="docsaved"></div>
   </div>
 
-  <div class="card">
-    <div class="ct">📋 Prescription / Lab Reports</div>
-    <div class="upload" onclick="N('rxf').click()">
-      <div style="font-size:30px">📋</div>
-      <div style="font-size:13px;color:var(--muted);margin-top:5px">Tap to upload prescription or report</div>
-      <div style="font-size:11px;color:var(--rose-l);margin-top:2px">JPG · PNG · PDF supported</div>
-      <input type="file" id="rxf" accept="image/*,.pdf" onchange="handleRx(event)" />
-    </div>
-    <div id="rxout"></div>
-  </div>
   <div id="bc-report-scanner-box"></div>
   <div id="bc-doc-emergency-box"></div>
-  <div id="bc-labs-box"></div>
   <div class="card">
     <div class="ct">🖨️ Doctor Visit Summary</div>
     <p class="hint" style="margin-bottom:10px">Generate a clean printable summary of your profile, BMI, conditions, labs, medicines &amp; today's nutrition.</p>
@@ -481,30 +475,6 @@ body { top: 0 !important; position: static !important; }
   <div id="bc-symptoms-box"></div>
   <div id="bc-breathing-box"></div>
   <div id="bc-maternity-box"></div>
-</div>
-
-<!-- ── 4. SAFE DAYS ── -->
-<div class="sec" id="safe">
-  <p class="hint">Know your safer days. Always use protection. This is educational only — not medical advice.</p>
-  <div class="card">
-    <div class="ct">💛 Today's Safety Check</div>
-    <label>First Day of Last Period</label>
-    <input type="date" id="slp" />
-    <label>Cycle Length (days)</label>
-    <input type="number" id="scl" value="28" />
-    <button class="btn" onclick="calcSafe()">🔍 Check Today's Status</button>
-  </div>
-  <div id="saferes"></div>
-  <div class="card">
-    <div class="ct">📖 Cycle Phases Guide</div>
-    <div style="font-size:12.5px;color:var(--muted);line-height:1.75">
-      <p>🩸 <b style="color:var(--rose)">Period (Day 1–5):</b> Menstruation. Low but not zero risk.</p><br>
-      <p>🟠 <b style="color:#E07B2A">Fertile Window (Day 8–14):</b> Very HIGH risk. Always use protection.</p><br>
-      <p>🟣 <b style="color:var(--plum)">Ovulation Day (~Day 14):</b> Peak fertility — highest pregnancy chance.</p><br>
-      <p>🟢 <b style="color:#4CAF7D">Luteal Phase (Day 15–28):</b> Lower but NOT zero risk.</p><br>
-      <p style="font-size:11px;background:rgba(232,96,138,.08);padding:9px;border-radius:9px;color:var(--mauve)">⚠️ Illness, stress & medications can shift ovulation. Consult a doctor for contraception.</p>
-    </div>
-  </div>
 </div>
 
 <!-- ── 5. WATER ── -->
@@ -1347,13 +1317,24 @@ async function loadTodayData() {
     const todayRow = list.find(r => r.date === td);
     const yestRow = list.find(r => r.date === yd);
 
+    const savedWg = Number(localStorage.getItem('bc_wg'));
+    const hasSavedWg = Number.isFinite(savedWg) && savedWg > 0;
+    const rowGoal = Number(todayRow?.target_ml ?? todayRow?.goal_ml);
+    const hasRowGoal = Number.isFinite(rowGoal) && rowGoal > 0;
+
     if (todayRow) {
       wMl = Number(todayRow.current_ml) || 0;
-      wGoal = Number(todayRow.target_ml ?? todayRow.goal_ml) || 2000;
-      localStorage.setItem('bc_wg', wGoal);
+      if (hasSavedWg) {
+        wGoal = savedWg;
+      } else if (hasRowGoal) {
+        wGoal = rowGoal;
+        localStorage.setItem('bc_wg', wGoal);
+      } else {
+        wGoal = 2000;
+      }
     } else {
       wMl = 0;
-      wGoal = +localStorage.getItem('bc_wg') || 2000;
+      wGoal = hasSavedWg ? savedWg : 2000;
     }
 
     try {
@@ -1523,7 +1504,7 @@ const MEALS={
 window.onload=async ()=>{
   const td=localDateStr();
   const savedLp=localStorage.getItem('bc_lp');
-  N('lp').value=savedLp||td; N('slp').value=savedLp||td;
+  N('lp').value=savedLp||td;
   N('hdate').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',month:'long',day:'numeric'});
   
   // Listen for auth changes
@@ -1550,7 +1531,10 @@ window.onload=async ()=>{
         N('p-overlay').style.display='none';
         N('app').style.display='block';
         renderProf();renderMeds();renderMeals();updTimings();
+        const savedWg=Number(localStorage.getItem('bc_wg'));
+        if(Number.isFinite(savedWg)&&savedWg>0&&N('wcard'))N('wcard').style.display='block';
         renderGlasses();updWater();
+        window.BloomCareReminders?.renderWaterReminderSettings('bc-water-rem-box');
       } else {
         // Logged in but no profile -> Setup Profile
         N('prof-state').style.display='block';
@@ -1570,7 +1554,6 @@ window.onload=async ()=>{
   if(doc){N('dn').value=doc.name||'';N('ds').value=doc.spec||'';N('dp').value=doc.place||'';N('dph').value=doc.phone||'';}
   const conds=JSON.parse(localStorage.getItem('bc_cond')||'[]');
   document.querySelectorAll('.chip').forEach(c=>{if(conds.includes(c.textContent.trim()))c.classList.add('on');});
-  renderRx();
   meds.forEach(scheduleMedReminders);
   renderCareModules();
   renderWellnessModules();
@@ -1772,7 +1755,6 @@ function getRecordsCtx(){
     onDataChanged: ()=>{
       try { meds = JSON.parse(localStorage.getItem('bc_meds') || '[]'); } catch (e) {}
       renderMeds();
-      window.BloomCareCare?.renderLabTracker('bc-labs-box');
       window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box', getWellnessState());
       syncMedicalInfoToSupabase();
     }
@@ -1803,7 +1785,6 @@ function renderCareModules(){
   if(!c)return;
   c.renderSymptomTracker('bc-symptoms-box');
   c.renderBreathingTimer('bc-breathing-box');
-  c.renderLabTracker('bc-labs-box');
   c.renderMaternityCare('bc-maternity-box',prof);
 }
 function renderReminderModules(){
@@ -1839,43 +1820,6 @@ function saveDoc(){
   notify('👨‍⚕️ Doctor info saved!');
   syncMedicalInfoToSupabase();
   window.BloomCareWellness?.renderDoctorEmergencyCard('bc-doc-emergency-box');
-}
-function clearRx(){
-  localStorage.removeItem('bc_rx');
-  N('rxout').innerHTML='';
-  N('rxf').value='';
-  notify('🗑️ Prescription removed');
-}
-function renderRx(){
-  const rx=JSON.parse(localStorage.getItem('bc_rx')||'null');
-  if(!rx)return;
-  const delBtn=`<button class="btn sm mt" style="background:#E8608A;color:white;margin-top:8px" onclick="clearRx()">🗑️ Delete</button>`;
-  if(rx.dataUrl){
-    N('rxout').innerHTML=`<div style="margin-top:10px"><div style="font-size:12px;color:var(--mint);font-weight:700;margin-bottom:5px">✅ Saved: ${escapeHtml(rx.name)}</div><img src="${rx.dataUrl}" style="max-width:100%;border-radius:12px;border:1.5px solid var(--border)" /><br>${delBtn}</div>`;
-  } else {
-    N('rxout').innerHTML=`<div class="rb safe mt"><b>✅ File Saved</b>${escapeHtml(rx.name)} · ${(rx.size/1024).toFixed(1)} KB<br>${delBtn}</div>`;
-  }
-}
-function handleRx(e){
-  const file=e.target.files[0];if(!file)return;
-  if(file.type.startsWith('image/')){
-    if(file.size>2*1024*1024){notify('⚠️ Image > 2MB cannot be saved locally, previewing only');}
-    const r=new FileReader();
-    r.onload=ev=>{
-      const rx={name:file.name,size:file.size,dataUrl:file.size<=2*1024*1024?ev.target.result:null};
-      try{localStorage.setItem('bc_rx',JSON.stringify(rx));}catch(err){console.error('Rx save error:',err);}
-      if(rx.dataUrl){renderRx();}
-      else{
-        const delBtn=`<button class="btn sm mt" style="background:#E8608A;color:white;margin-top:8px" onclick="clearRx()">🗑️ Delete</button>`;
-        N('rxout').innerHTML=`<div style="margin-top:10px"><div style="font-size:12px;color:var(--mint);font-weight:700;margin-bottom:5px">✅ Uploaded: ${escapeHtml(file.name)}</div><img src="${ev.target.result}" style="max-width:100%;border-radius:12px;border:1.5px solid var(--border)" /><br>${delBtn}</div>`;
-      }
-    };
-    r.readAsDataURL(file);
-  } else {
-    try{localStorage.setItem('bc_rx',JSON.stringify({name:file.name,size:file.size,dataUrl:null}));}catch(err){console.error('Rx save error:',err);}
-    renderRx();
-  }
-  notify('📋 Prescription uploaded!');
 }
 
 // ════════════════════════════════════════
@@ -1953,35 +1897,18 @@ function nextMonth(){
 }
 
 // ════════════════════════════════════════
-// SAFE DAYS
-// ════════════════════════════════════════
-function calcSafe(){
-  const lp=N('slp').value,cl=+N('scl').value||28;
-  if(!lp){notify('⚠️ Enter last period date');return;}
-  const start=new Date(lp),today=new Date();today.setHours(0,0,0,0);
-  const cd=Math.round((today-start)/86400000)%cl+1;
-  const ov=cl-14,fs=ov-5,fe=ov+1;
-  let html='';
-  if(cd>=1&&cd<=5){
-    html=`<div class="rb danger"><b>🩸 Day ${cd} — Period Phase</b>Menstruation. Low risk but not zero. Always use protection for safety.</div>`;
-  } else if(cd>=fs&&cd<=fe){
-    html=`<div class="rb danger"><b>⚠️ Day ${cd} — FERTILE WINDOW 🚫</b>Very HIGH pregnancy risk. Ovulation is near or happening right now.<br><strong>👉 Always use protection during this window.</strong></div>`;
-  } else {
-    html=`<div class="rb safe"><b>✅ Day ${cd} — Relatively Safer Phase</b>Post-ovulation (luteal) phase. Lower but NOT zero risk.<br><small>Irregular cycles can shift ovulation. Track consistently.</small></div>`;
-  }
-  html+=`<div class="rb info mt"><b>📊 Your Cycle Today</b>Day <strong>${cd}</strong> of ${cl} · Fertile Window: Day ${fs}–${fe} · Ovulation: ~Day ${ov}</div>`;
-  N('saferes').innerHTML=html;
-}
-
-// ════════════════════════════════════════
 // WATER TRACKER (250ml per glass)
 // ════════════════════════════════════════
 function setWGoal(){
   const wt=+N('ww').value,man=+N('wg').value;
-  wGoal=man||(wt?Math.round(wt*33):2000);
+  const savedWg=Number(localStorage.getItem('bc_wg'));
+  const hasSavedWg=Number.isFinite(savedWg)&&savedWg>0;
+  wGoal=man||(wt?Math.round(wt*33):(hasSavedWg?savedWg:2000));
   localStorage.setItem('bc_wg',wGoal);wMl=0;
   N('wglbl').textContent=wGoal;N('wcard').style.display='block';
-  renderGlasses();updWater();scheduleSync();notify('💧 Goal set to '+wGoal+'ml!');
+  renderGlasses();updWater();scheduleSync();
+  window.BloomCareReminders?.renderWaterReminderSettings('bc-water-rem-box');
+  notify('💧 Goal set to '+wGoal+'ml!');
 }
 function renderGlasses(){
   const wrap=N('gwrap');wrap.innerHTML='';
@@ -2004,7 +1931,7 @@ function addWCus(){const v=+N('wcus').value;if(!v||v<=0){notify('⚠️ Enter va
 function resetW(){wMl=0;renderGlasses();updWater();scheduleSync();notify('🔄 Day reset!');}
 function updWater(){
   const gl=Math.round(wMl/250*10)/10;
-  N('wml').textContent=wMl;N('wgl').textContent=gl;
+  N('wml').textContent=wMl;N('wgl').textContent=gl;N('wglbl').textContent=wGoal;
   const pct=Math.min(Math.round(wMl/wGoal*100),100);
   const st=N('wstat');
   if(wMl>=wGoal){st.className='rb safe';st.innerHTML=`<b>🎉 Goal Reached! (${pct}%)</b>Amazing! You're perfectly hydrated today. 💙`;}
@@ -2044,7 +1971,7 @@ function getTimes(){
   return times;
 }
 function scheduleMedReminders(med){
-  if(!med||!Array.isArray(med.times))return;
+  if(!med||med.completed||!Array.isArray(med.times))return;
   med.times.forEach(t=>{
     if(!t.time)return;
     const[h,m]=t.time.split(':').map(Number);
@@ -2072,30 +1999,81 @@ function addMed(){
   if('Notification' in window && Notification.permission==='default')Notification.requestPermission();
 }
 function delMed(id){meds=meds.filter(m=>m.id!==id);localStorage.setItem('bc_meds',JSON.stringify(meds));renderMeds();notify('🗑️ Removed'); syncMedicalInfoToSupabase();}
+function getTodayMedTakenMap(){
+  const today=localDateStr();
+  try{
+    const store=JSON.parse(localStorage.getItem('bc_med_taken')||'{}');
+    return (store&&typeof store[today]==='object'&&store[today])?store[today]:{};
+  }catch(_){return {};}
+}
+function toggleMedTaken(key,checked){
+  const today=localDateStr();
+  let store={};
+  try{store=JSON.parse(localStorage.getItem('bc_med_taken')||'{}')||{};}catch(_){store={};}
+  if(!store[today]||typeof store[today]!=='object')store[today]={};
+  store[today][String(key)]=Boolean(checked);
+  localStorage.setItem('bc_med_taken',JSON.stringify(store));
+  renderMeds();
+  if(typeof window.onBloomCareWellnessChange==='function')window.onBloomCareWellnessChange();
+}
+function toggleMedComplete(id){
+  const med=meds.find(m=>m.id===id);
+  if(!med)return;
+  if(med.completed){
+    delete med.completed;
+    delete med.completedAt;
+    notify(`↺ ${med.name} restored to active`);
+  }else{
+    med.completed=true;
+    med.completedAt=localDateStr();
+    notify(`✅ ${med.name} marked course complete`);
+  }
+  localStorage.setItem('bc_meds',JSON.stringify(meds));
+  renderMeds();
+  syncMedicalInfoToSupabase();
+}
+function renderMedRowHtml(m,idx,todayMap,isCompleted){
+  const key=String(m.id??m.name??idx);
+  const taken=Boolean(todayMap[key]);
+  const pills=Array.isArray(m.times)&&m.times.length
+    ?m.times.map(t=>`<span class="tpill">⏰ ${escapeHtml(t.label)} ${fmtT(t.time)}</span>`).join('')
+    :'<span class="tpill">As needed</span>';
+  const takenCtrl=isCompleted
+    ?''
+    :`<label class="med-taken-pill ${taken?'on':''}" title="Mark today's dose taken">
+        <input type="checkbox" data-med-key="${escapeHtml(key)}" ${taken?'checked':''} onchange="toggleMedTaken(this.dataset.medKey,this.checked)" />
+        <span>${taken?'Taken ✅':'Mark taken'}</span>
+      </label>`;
+  const doneBtn=`<button type="button" class="med-done-btn ${isCompleted?'done':''}" onclick="toggleMedComplete(${Number(m.id)})">${isCompleted?'↺ Restore':'✓ Course Complete'}</button>`;
+  const doneNote=isCompleted&&m.completedAt?` · Completed ${escapeHtml(m.completedAt)}`:'';
+  return`<div class="med-item ${isCompleted?'completed':''}">
+    <div class="med-ico">${isCompleted?'✅':'💊'}</div>
+    <div class="med-info">
+      <div class="med-name ${!isCompleted&&taken?'taken-today':''}">${escapeHtml(m.name)}</div>
+      <div class="med-sub">${escapeHtml(m.freq)}${m.doc?' · Dr. '+escapeHtml(m.doc):''}${m.place?' · '+escapeHtml(m.place):''}${m.notes?' · '+escapeHtml(m.notes):''}${doneNote}</div>
+      <div class="tpills">${pills}</div>
+    </div>
+    <div class="med-actions">${takenCtrl}${doneBtn}</div>
+    <button class="mdel" onclick="delMed(${Number(m.id)})" title="Delete medicine">✕</button>
+  </div>`;
+}
 function renderMeds(){
-  N('mcount').textContent=meds.length;
+  const activeMeds=meds.filter(m=>!m.completed);
+  const completedMeds=meds.filter(m=>Boolean(m.completed));
+  N('mcount').textContent=activeMeds.length;
   if(!meds.length){
     N('mlist').innerHTML='<p style="text-align:center;padding:18px;color:var(--muted);font-size:13px">No medicines added yet 💊</p>';
-    window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
-    window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
-    window.BloomCareReminders?.renderMedReminderSettings('bc-med-rem-box',meds);
-    window.BloomCareReminders?.renderMedSixMonthHistory('bc-med-6m-box',meds);
-    return;
+  }else{
+    const todayMap=getTodayMedTakenMap();
+    const activeHtml=activeMeds.length
+      ?activeMeds.map((m,idx)=>renderMedRowHtml(m,idx,todayMap,false)).join('')
+      :'<p style="text-align:center;padding:12px;color:var(--muted);font-size:12.5px">All medicine courses are completed 🎉</p>';
+    const completedHtml=completedMeds.length
+      ?`<div class="med-done-hdr">✅ Completed Courses (${completedMeds.length})</div>`
+        +completedMeds.map((m,idx)=>renderMedRowHtml(m,idx,todayMap,true)).join('')
+      :'';
+    N('mlist').innerHTML=activeHtml+completedHtml;
   }
-  N('mlist').innerHTML=meds.map(m=>{
-    const pills=m.times.length
-      ?m.times.map(t=>`<span class="tpill">⏰ ${t.label} ${fmtT(t.time)}</span>`).join('')
-      :'<span class="tpill">As needed</span>';
-    return`<div class="med-item">
-      <div class="med-ico">💊</div>
-      <div class="med-info">
-        <div class="med-name">${escapeHtml(m.name)}</div>
-        <div class="med-sub">${escapeHtml(m.freq)}${m.doc?' · Dr. '+escapeHtml(m.doc):''}${m.place?' · '+escapeHtml(m.place):''}${m.notes?' · '+escapeHtml(m.notes):''}</div>
-        <div class="tpills">${pills}</div>
-      </div>
-      <button class="mdel" onclick="delMed(${Number(m.id)})">✕</button>
-    </div>`;
-  }).join('');
   window.BloomCareWellness?.renderMedTakenChecklist('bc-med-taken-box',meds);
   window.BloomCareWellness?.renderWellnessDashboard('bc-wellness-box',getWellnessState());
   window.BloomCareReminders?.renderMedReminderSettings('bc-med-rem-box',meds);
