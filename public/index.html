@@ -1635,7 +1635,7 @@ async function logout(){
   ['bc_prof','bc_wg','bc_water_hist','bc_med_rem_fired'].forEach(k => localStorage.removeItem(k));
   const keepMedical = confirm('Keep your saved medical records, labs, prescriptions & period history on this device?\n\nClick OK to KEEP them locally.\nClick Cancel to clear them from this device.');
   if (!keepMedical) {
-    ['bc_cond','bc_doc','bc_meds','bc_rx','bc_lp','bc_period_hist','bc_labs','bc_symptoms','bc_weights','bc_med_taken','bc_water_rem','bc_med_rem','bc_preg_week','bc_maternity_checks','bc_streak','bc_weekly_plan'].forEach(k => localStorage.removeItem(k));
+    ['bc_cond','bc_doc','bc_meds','bc_rx','bc_lp','bc_period_hist','bc_labs','bc_symptoms','bc_weights','bc_med_taken','bc_water_rem','bc_med_rem','bc_preg_week','bc_maternity_checks','bc_streak','bc_weekly_plan','bc_kicks','bc_contractions','bc_feeds','bc_pin_hash'].forEach(k => localStorage.removeItem(k));
   }
   location.reload();
 }
@@ -1894,6 +1894,7 @@ function setWGoal(){
   localStorage.setItem('bc_wg',wGoal);wMl=0;
   N('wglbl').textContent=wGoal;N('wcard').style.display='block';
   renderGlasses();updWater();scheduleSync();
+  window.BloomCareRecords?.syncHealthLogsToSupabase?.(supabaseClient, sessionUser);
   window.BloomCareReminders?.renderWaterReminderSettings('bc-water-rem-box');
   notify('💧 Goal set to '+wGoal+'ml!');
 }

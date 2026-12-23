@@ -30,9 +30,18 @@
     }
   }
 
+  function triggerCloudSync() {
+    try {
+      if (typeof global.syncMedicalInfoToSupabase === 'function') {
+        global.syncMedicalInfoToSupabase();
+      }
+    } catch (e) {}
+  }
+
   function writeStore(key, val) {
     try {
       localStorage.setItem(key, JSON.stringify(val));
+      triggerCloudSync();
       return true;
     } catch (e) {
       return false;

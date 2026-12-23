@@ -470,6 +470,13 @@
     return parts.join(' · ');
   }
 
+  function safePhotoUrl(url) {
+    const s = String(url || '').trim();
+    if (!s) return '';
+    if (/^(data:image\/|https?:\/\/|\/)/i.test(s)) return s;
+    return '';
+  }
+
   function collectRecentReports(days) {
     const windowDays = Number(days) || 90;
     const today = localDateStr();
@@ -494,20 +501,26 @@
       const vitals = (raw.vitals && typeof raw.vitals === 'object') ? raw.vitals : (data.vitals && typeof data.vitals === 'object' ? data.vitals : null);
       const tests = Array.isArray(raw.tests) ? raw.tests : (Array.isArray(raw.results) ? raw.results : (Array.isArray(data.tests) ? data.tests : (Array.isArray(data.results) ? data.results : [])));
       const medicines = Array.isArray(raw.medicines) ? raw.medicines : (Array.isArray(data.medicines) ? data.medicines : []);
+      const photoUrl = safePhotoUrl(raw.photoUrl || raw.thumb_data_url || raw.imageUrl || '');
 
       const dedupeKey = raw.id
         ? 'id:' + String(raw.id)
         : 'sig:' + dateStr + '|' + String(recordType).toLowerCase() + '|' + title.toLowerCase();
-      if (seen[dedupeKey]) return;
-      seen[dedupeKey] = true;
+      if (seen[dedupeKey]) {
+        if (!seen[dedupeKey].photoUrl && photoUrl) {
+          seen[dedupeKey].photoUrl = photoUrl;
+        }
+        return;
+      }
 
-      collected.push({
+      const item = {
         date: dateStr,
         type: formatReportType(recordType),
         title: title,
         doctorName: doctorName,
         hospitalName: hospitalName,
         summary: summary,
+        photoUrl: photoUrl,
         vitalsText: formatReportVitals({
           vitals: vitals,
           hb: raw.hb,
@@ -520,7 +533,9 @@
           tests: tests
         }),
         medicines: medicines
-      });
+      };
+      seen[dedupeKey] = item;
+      collected.push(item);
     }
 
     try {
@@ -590,7 +605,8 @@
     const wGoal = Number(water && (water.goal ?? water.wGoal)) || Number(readJson('bc_wg', 2000)) || 2000;
 
     const recentReports = collectRecentReports(90);
-    const reportsHtml = recentReports.length
+    const attachedPhotos = recentReports.filter(function (r) { return Boolean(r.photoUrl); });
+    const reportsTableHtml = recentReports.length
       ? '<table><thead><tr><th>Date</th><th>Type</th><th>Title &amp; Provider</th><th>Vitals / Test Values</th><th>Summary &amp; Medicines</th></tr></thead><tbody>' +
           recentReports.map(function (r) {
             const provider = [r.doctorName ? 'Dr. ' + r.doctorName : '', r.hospitalName].filter(Boolean).join(' · ');
@@ -617,6 +633,22 @@
           }).join('') +
         '</tbody></table>'
       : '<p class="muted">No test reports recorded in the last 3 months.</p>';
+
+    const attachedPhotosHtml = attachedPhotos.length
+      ? '<div style="margin-top:14px;">' +
+          '<h3 style="color:#7B3B6E;font-size:13px;margin:0 0 8px;">Attached Report &amp; Prescription Photos (' + attachedPhotos.length + ')</h3>' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;">' +
+            attachedPhotos.map(function (r) {
+              return '<div style="border:1px solid #E5D4E8;border-radius:10px;padding:8px;page-break-inside:avoid;break-inside:avoid;">' +
+                '<img src="' + escapeHtml(r.photoUrl) + '" alt="' + escapeHtml(r.title || r.type) + '" style="width:100%;max-height:360px;object-fit:contain;border-radius:6px;background:#faf7fb;display:block;margin-bottom:6px;" />' +
+                '<div style="font-size:11px;font-weight:700;color:#2D1B35;">' + escapeHtml(r.title || r.type) + '</div>' +
+                '<div class="muted">' + escapeHtml(r.date) + ' · ' + escapeHtml(r.type) + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+    const reportsHtml = reportsTableHtml + attachedPhotosHtml;
 
     const activeMedsList = mList.filter(function (m) { return m && !m.completed; });
     const completedMedsList = mList.filter(function (m) { return m && m.completed; });
@@ -688,19 +720,93 @@
       win.document.write(html);
       win.document.close();
       win.focus();
-      setTimeout(function () {
+      const imgs = Array.from(win.document.images || []);
+      let printed = false;
+      function doPrint() {
+        if (printed) return;
+        printed = true;
         try { win.print(); } catch (_) {}
-      }, 250);
+      }
+      if (!imgs.length) {
+        setTimeout(doPrint, 250);
+      } else {
+        let pending = imgs.length;
+        const done = function () {
+          pending -= 1;
+          if (pending <= 0) setTimeout(doPrint, 120);
+        };
+        imgs.forEach(function (img) {
+          if (img.complete) done();
+          else {
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          }
+        });
+        setTimeout(doPrint, 2500);
+      }
     } else if (typeof global.print === 'function') {
       global.print();
     }
   }
 
-  // 6. Privacy 4-Digit PIN Lock + 1-Click JSON Export
+  // 6. Privacy 4-Digit PIN Lock (SHA-256 hashed in bc_pin_hash)
+  const PIN_HASH_KEY = 'bc_pin_hash';
+  const LEGACY_PIN_KEY = 'bc_pin';
+  const PIN_SALT = 'bc_pin_v1:';
+
+  function isValidPinHash(val) {
+    return /^[0-9a-f]{64}$/i.test(String(val || ''));
+  }
+
+  function getSavedPinState() {
+    if (!global.localStorage) return { hash: '', legacy: '' };
+    const hash = global.localStorage.getItem(PIN_HASH_KEY) || '';
+    const legacy = global.localStorage.getItem(LEGACY_PIN_KEY) || '';
+    return {
+      hash: isValidPinHash(hash) ? hash.toLowerCase() : '',
+      legacy: /^\d{4}$/.test(legacy) ? legacy : ''
+    };
+  }
+
+  async function hashPin(pin) {
+    if (
+      !global.crypto ||
+      !global.crypto.subtle ||
+      typeof global.crypto.subtle.digest !== 'function' ||
+      typeof TextEncoder === 'undefined'
+    ) {
+      throw new Error('Secure hashing unavailable in this browser.');
+    }
+    const bytes = new TextEncoder().encode(PIN_SALT + String(pin));
+    const digest = await global.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map(function (b) { return b.toString(16).padStart(2, '0'); })
+      .join('');
+  }
+
+  async function migrateLegacyPinIfNeeded() {
+    const st = getSavedPinState();
+    if (!st.legacy) return st.hash;
+    try {
+      const hashed = await hashPin(st.legacy);
+      if (global.localStorage) {
+        global.localStorage.setItem(PIN_HASH_KEY, hashed);
+        global.localStorage.removeItem(LEGACY_PIN_KEY);
+      }
+      return hashed;
+    } catch (_) {
+      return st.hash;
+    }
+  }
+
   function showPinOverlay() {
     if (typeof document === 'undefined') return;
-    const savedPin = global.localStorage ? global.localStorage.getItem('bc_pin') : null;
-    if (!savedPin || !/^\d{4}$/.test(savedPin)) return;
+    const st = getSavedPinState();
+    if (!st.hash && !st.legacy) return;
+    if (st.legacy) {
+      // Automatically migrate legacy plaintext bc_pin -> bc_pin_hash
+      migrateLegacyPinIfNeeded();
+    }
     try {
       if (global.sessionStorage && global.sessionStorage.getItem('bc_pin_unlocked') === '1') return;
     } catch (_) {}
@@ -725,9 +831,26 @@
     const btn = document.getElementById('bc-pin-unlock-btn');
     const err = document.getElementById('bc-pin-unlock-err');
 
-    function tryUnlock() {
+    async function tryUnlock() {
       if (!inp) return;
-      if (inp.value === savedPin) {
+      const val = String(inp.value || '').trim();
+      const latest = getSavedPinState();
+      let matched = false;
+      if (/^\d{4}$/.test(val)) {
+        if (latest.hash) {
+          try {
+            const candidateHash = await hashPin(val);
+            matched = candidateHash === latest.hash;
+          } catch (_) {
+            if (err) err.textContent = 'Secure unlock requires a modern browser/HTTPS.';
+            return;
+          }
+        } else if (latest.legacy) {
+          matched = val === latest.legacy;
+          if (matched) await migrateLegacyPinIfNeeded();
+        }
+      }
+      if (matched) {
         try {
           if (global.sessionStorage) global.sessionStorage.setItem('bc_pin_unlocked', '1');
         } catch (_) {}
@@ -748,109 +871,71 @@
     }
   }
 
-  function exportAllJson() {
-    const payload = {
-      app: 'BloomCare',
-      exportedAt: new Date().toISOString(),
-      data: {}
-    };
-    if (global.localStorage) {
-      for (let i = 0; i < global.localStorage.length; i++) {
-        const k = global.localStorage.key(i);
-        if (k && k.indexOf('bc_') === 0 && k !== 'bc_pin') {
-          const raw = global.localStorage.getItem(k);
-          try {
-            payload.data[k] = JSON.parse(raw);
-          } catch (_) {
-            payload.data[k] = raw;
-          }
-        }
-      }
-      writeJson('bc_export', { exportedAt: payload.exportedAt, keys: Object.keys(payload.data) });
-    }
-
-    const jsonStr = JSON.stringify(payload, null, 2);
-    if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && global.URL) {
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = global.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'bloomcare-export-' + localDateStr() + '.json';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      global.URL.revokeObjectURL(url);
-    }
-    if (typeof global.notify === 'function') global.notify('📦 Health data exported!');
-    return payload;
-  }
-
   function initPrivacyPin(containerId) {
     showPinOverlay();
 
     const el = getEl(containerId);
     if (!el) return;
 
-    const hasPin = Boolean(global.localStorage && /^\d{4}$/.test(global.localStorage.getItem('bc_pin') || ''));
-    const lastExp = readJson('bc_export', null);
+    const st = getSavedPinState();
+    const hasPin = Boolean(st.hash || st.legacy);
+    if (st.legacy) migrateLegacyPinIfNeeded();
     const inpId = containerId + '_pin_inp';
     const setId = containerId + '_pin_set';
     const remId = containerId + '_pin_rem';
-    const expId = containerId + '_export_btn';
 
     el.innerHTML =
       '<div class="card">' +
         '<div class="ct" style="justify-content:space-between;">' +
-          '<span>🔐 Privacy PIN &amp; Data Export</span>' +
+          '<span>🔐 Privacy PIN</span>' +
           '<span style="font-family:\'DM Sans\',sans-serif;font-size:11px;font-weight:700;padding:3px 9px;border-radius:50px;background:' + (hasPin ? '#E6FAF5' : '#FFF4E0') + ';color:' + (hasPin ? '#1F6B5E' : '#7A4E00') + ';">' + (hasPin ? 'PIN Active 🔒' : 'No PIN Set') + '</span>' +
         '</div>' +
         '<label for="' + escapeHtml(inpId) + '">4-Digit App PIN</label>' +
-        '<div class="row" style="align-items:center;flex-wrap:wrap;margin-bottom:10px;">' +
+        '<div class="row" style="align-items:center;flex-wrap:wrap;margin-bottom:0;">' +
           '<input type="password" inputmode="numeric" maxlength="4" id="' + escapeHtml(inpId) + '" placeholder="Enter 4-digit PIN" style="margin-bottom:0;min-width:130px;" />' +
           '<button type="button" class="btn sm" id="' + escapeHtml(setId) + '" style="flex:0 0 auto;">' + (hasPin ? 'Update PIN' : 'Set PIN') + '</button>' +
           (hasPin ? '<button type="button" class="btn sec sm" id="' + escapeHtml(remId) + '" style="flex:0 0 auto;">Remove</button>' : '') +
         '</div>' +
-        '<button type="button" class="btn sky" id="' + escapeHtml(expId) + '">📦 Export My Health Data (JSON)</button>' +
-        (lastExp && lastExp.exportedAt
-          ? '<p class="hint" style="margin-top:8px;margin-bottom:0;">Last exported: ' + escapeHtml(new Date(lastExp.exportedAt).toLocaleString()) + '</p>'
-          : '') +
       '</div>';
 
     const setBtn = document.getElementById(setId);
     const remBtn = document.getElementById(remId);
-    const expBtn = document.getElementById(expId);
     const pinInp = document.getElementById(inpId);
 
     if (setBtn && pinInp) {
-      setBtn.addEventListener('click', function () {
+      setBtn.addEventListener('click', async function () {
         const val = String(pinInp.value || '').trim();
         if (!/^\d{4}$/.test(val)) {
           if (typeof global.notify === 'function') global.notify('⚠️ Enter exactly 4 digits');
           return;
         }
-        if (global.localStorage) global.localStorage.setItem('bc_pin', val);
         try {
-          if (global.sessionStorage) global.sessionStorage.setItem('bc_pin_unlocked', '1');
-        } catch (_) {}
-        if (typeof global.notify === 'function') global.notify('🔒 4-digit PIN saved!');
-        initPrivacyPin(containerId);
+          const hashed = await hashPin(val);
+          if (global.localStorage) {
+            global.localStorage.setItem(PIN_HASH_KEY, hashed);
+            global.localStorage.removeItem(LEGACY_PIN_KEY);
+          }
+          try {
+            if (global.sessionStorage) global.sessionStorage.setItem('bc_pin_unlocked', '1');
+          } catch (_) {}
+          if (typeof global.notify === 'function') global.notify('🔒 4-digit PIN saved!');
+          initPrivacyPin(containerId);
+        } catch (_) {
+          if (typeof global.notify === 'function') global.notify('⚠️ Unable to save PIN securely in this browser');
+        }
       });
     }
 
     if (remBtn) {
       remBtn.addEventListener('click', function () {
-        if (global.localStorage) global.localStorage.removeItem('bc_pin');
+        if (global.localStorage) {
+          global.localStorage.removeItem(PIN_HASH_KEY);
+          global.localStorage.removeItem(LEGACY_PIN_KEY);
+        }
         try {
           if (global.sessionStorage) global.sessionStorage.removeItem('bc_pin_unlocked');
         } catch (_) {}
         if (typeof global.notify === 'function') global.notify('🔓 PIN removed');
-        initPrivacyPin(containerId);
-      });
-    }
-
-    if (expBtn) {
-      expBtn.addEventListener('click', function () {
-        exportAllJson();
         initPrivacyPin(containerId);
       });
     }

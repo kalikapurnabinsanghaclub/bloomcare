@@ -17,7 +17,11 @@
     'bc_med_rem',
     'bc_preg_week',
     'bc_maternity_checks',
-    'bc_streak'
+    'bc_streak',
+    'bc_kicks',
+    'bc_contractions',
+    'bc_feeds',
+    'bc_wg'
   ];
 
   // Ephemeral in-memory state per gallery container
@@ -356,9 +360,21 @@
     return pruneRecordsByDays(Array.from(byId.values()), MEDICAL_RETENTION_DAYS);
   }
 
+  function getAnyCachedSignedUrl(filePath) {
+    if (!filePath) return '';
+    const keys = Object.keys(scannerState);
+    for (let i = 0; i < keys.length; i++) {
+      const url = getCachedSignedUrl(scannerState[keys[i]], filePath);
+      if (url) return url;
+    }
+    return '';
+  }
+
   function recordToPublicReport(r) {
     const norm = toMinimalRecord(r);
     if (!norm) return null;
+    const cachedUrl = norm.file_path ? getAnyCachedSignedUrl(norm.file_path) : '';
+    const photoUrl = cachedUrl || norm.thumb_data_url || '';
     return {
       id: norm.id,
       date: norm.record_date,
@@ -371,6 +387,8 @@
       medicines: [],
       findingsSummary: '',
       rawText: '',
+      photoUrl: photoUrl,
+      filePath: norm.file_path || '',
       source: norm.sync_status === 'cloud' ? 'cloud' : 'local'
     };
   }
@@ -1207,6 +1225,12 @@
       try {
         const raw = global.localStorage.getItem(key);
         if (raw === null || raw === undefined || raw === '') return;
+        if (key === 'bc_wg') {
+          const n = Number(String(raw).trim());
+          if (!Number.isFinite(n) || n <= 0) return;
+          payload[key] = Math.round(n);
+          return;
+        }
         try {
           payload[key] = JSON.parse(raw);
         } catch (e) {
@@ -1263,8 +1287,15 @@
       HEALTH_LOG_KEYS.forEach((key) => {
         if (!Object.prototype.hasOwnProperty.call(logs, key)) return;
         const val = logs[key];
-        if (val === null || val === undefined) return;
+        if (val === null || val === undefined || val === '') return;
         try {
+          if (key === 'bc_wg') {
+            const n = Number(typeof val === 'string' ? val.trim() : val);
+            if (!Number.isFinite(n) || n <= 0) return;
+            global.localStorage.setItem(key, String(Math.round(n)));
+            restored += 1;
+            return;
+          }
           const serialized = typeof val === 'string' ? val : JSON.stringify(val);
           global.localStorage.setItem(key, serialized);
           restored += 1;
