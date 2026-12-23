@@ -6,6 +6,59 @@ const PRUNE_INTERVAL_MS = 10 * 60 * 1000; // prune at most every 10 minutes
 const rateLimitStore = new Map<string, number[]>();
 let lastPruneAt = Date.now();
 
+const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days rolling window
+const WEEKLY_LIMIT = 2;
+const weeklyPlanStore = new Map<string, number[]>();
+let lastWeeklyPruneAt = Date.now();
+
+function pruneWeeklyPlanStore(now: number) {
+  if (now - lastWeeklyPruneAt < PRUNE_INTERVAL_MS) return;
+  lastWeeklyPruneAt = now;
+  const cutoff = now - WEEKLY_WINDOW_MS;
+  for (const [key, timestamps] of weeklyPlanStore) {
+    const active = timestamps.filter((t) => t > cutoff);
+    if (active.length === 0) {
+      weeklyPlanStore.delete(key);
+    } else if (active.length !== timestamps.length) {
+      weeklyPlanStore.set(key, active);
+    }
+  }
+}
+
+function checkWeeklyLimit(
+  key: string
+): { allowed: boolean; resetAt?: string; retryAfterSec?: number } {
+  const now = Date.now();
+  pruneWeeklyPlanStore(now);
+
+  const cutoff = now - WEEKLY_WINDOW_MS;
+  const active = (weeklyPlanStore.get(key) ?? []).filter((t) => t > cutoff);
+  if (active.length === 0) {
+    weeklyPlanStore.delete(key);
+  } else {
+    weeklyPlanStore.set(key, active);
+  }
+
+  if (active.length >= WEEKLY_LIMIT) {
+    const resetAtMs = active[0] + WEEKLY_WINDOW_MS;
+    return {
+      allowed: false,
+      resetAt: new Date(resetAtMs).toISOString(),
+      retryAfterSec: Math.max(1, Math.ceil((resetAtMs - now) / 1000)),
+    };
+  }
+
+  return { allowed: true };
+}
+
+function recordWeeklyUsage(key: string) {
+  const now = Date.now();
+  const cutoff = now - WEEKLY_WINDOW_MS;
+  const active = (weeklyPlanStore.get(key) ?? []).filter((t) => t > cutoff);
+  active.push(now);
+  weeklyPlanStore.set(key, active);
+}
+
 function pruneRateLimitStore(now: number) {
   if (now - lastPruneAt < PRUNE_INTERVAL_MS) return;
   lastPruneAt = now;
@@ -414,7 +467,8 @@ If you are just asking an initial question and not generating a plan yet, omit "
 export async function POST(req: NextRequest) {
   try {
     // Enforce per-IP sliding-window rate limit (20 requests/hour)
-    const rateLimit = checkRateLimit(getClientIp(req));
+    const clientIp = getClientIp(req);
+    const rateLimit = checkRateLimit(clientIp);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: 'Hourly diet chat limit reached. Please try again later.' },
@@ -440,6 +494,26 @@ export async function POST(req: NextRequest) {
     const isPregnant = String(profile?.pregnant ?? '').toLowerCase() === 'yes';
     const bmi = computeBmi(profile);
     const ctx = extractContextFromChat(messages, currentPlan);
+    const isPureApproval = ctx.isApproval && Boolean(currentPlan);
+
+    // Enforce server-side 2-per-week rolling limit for plan/budget generations
+    if (!isPureApproval) {
+      const weekly = checkWeeklyLimit(clientIp);
+      if (!weekly.allowed) {
+        return NextResponse.json(
+          {
+            error: 'Weekly limit reached (2 diet/budget plans per week).',
+            resetAt: weekly.resetAt,
+            retryAfterSec: weekly.retryAfterSec,
+            limitReached: true,
+          },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(weekly.retryAfterSec ?? 60) },
+          }
+        );
+      }
+    }
 
     // Safety guardrail if pregnant or BMI < 18.5 and user asks to lose weight
     if ((isPregnant || (bmi !== null && bmi < 18.5)) && ctx.goal === 'lose') {
@@ -459,6 +533,7 @@ export async function POST(req: NextRequest) {
           ? `⚠️ ${isPregnant ? 'Aap pregnant hain' : `Aapka BMI (${bmi}) 18.5 se kam hai`} — isliye weight-loss diet safe nahi hai. Maine aapke liye **₹${ctx.budget}/day** budget mein 7 din ka safe nourishing plan banaya hai. Kya main ise aapke daily plan mein add kar doon?`
           : `⚠️ Because ${isPregnant ? 'you are pregnant' : `your BMI (${bmi}) is below 18.5`}, a weight-loss diet is not safe. I created a nourishing 7-day plan within **₹${ctx.budget}/day** instead. Would you like me to add this to your daily plan?`;
 
+      recordWeeklyUsage(clientIp);
       return NextResponse.json({ reply, weeklyPlan: safePlan, askToApply: true, safetyBlocked: true });
     }
 
@@ -484,12 +559,15 @@ export async function POST(req: NextRequest) {
         fallbackPlan,
       });
       if (aiRes) {
+        if (aiRes.weeklyPlan && !isPureApproval) {
+          recordWeeklyUsage(clientIp);
+        }
         return NextResponse.json(aiRes);
       }
     }
 
     // Smart conversational fallback when GEMINI_API_KEY is not configured
-    if (ctx.isApproval && currentPlan) {
+    if (isPureApproval && currentPlan) {
       const reply =
         lang === 'bengali'
           ? 'দারুণ! ✅ আপনার ৭ দিনের সাপ্তাহিক ডায়েট প্ল্যানটি সেভ করা হয়েছে। নিচের **"📥 Log Today\'s Meals"** বাটনে চাপলেই আজকের খাবারগুলো আপনার ডেইলি ট্র্যাকারে যোগ হয়ে যাবে!'
@@ -512,6 +590,7 @@ export async function POST(req: NextRequest) {
         ? `Samajh gayi! Maine aapke **₹${ctx.budget}/day** budget aur **${ctx.months} months** goal ke hisaab se har roz alag menu ke saath **7-day weekly diet plan** update kar diya hai${removedNote}. Neeche weekly nutrient chart dekhein — kya main ise aapke daily plan mein add kar doon?`
         : `Got it! I created/updated your **7-day varied weekly diet plan** for **₹${ctx.budget}/day** over **${ctx.months} months**${removedNote}. Check the weekly nutrient fulfillment chart below — shall I add this to your daily plan?`;
 
+    recordWeeklyUsage(clientIp);
     return NextResponse.json({
       reply,
       weeklyPlan: fallbackPlan,

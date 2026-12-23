@@ -610,7 +610,10 @@ body { top: 0 !important; position: static !important; }
   <button class="btn sec mt" id="clrbtn" style="display:none" onclick="clearMeals()">🔄 Clear Today's Food Log</button>
 
   <div class="card" id="diet-planner-card" style="margin-top:16px">
-    <div class="ct">🤖 AI Diet &amp; Budget Planner</div>
+    <div class="ct" style="justify-content:space-between;flex-wrap:wrap;gap:6px">
+      <span>🤖 AI Diet &amp; Budget Planner</span>
+      <span id="dp-limit-badge" style="font-family:'DM Sans',sans-serif;font-size:11px;font-weight:700;padding:3px 9px;border-radius:50px;background:rgba(232,96,138,.12);color:var(--plum);white-space:nowrap">2/2 left this week</span>
+    </div>
     <p class="hint" style="margin-bottom:10px">Choose your language to chat naturally with BloomCare AI — get a varied 7-day weekly plan &amp; nutrient chart.</p>
     <div class="dp-langs" id="dp-langs">
       <button type="button" class="dp-pill" data-lang="bengali" onclick="selectDietLang('bengali')">বাংলা (Bengali)</button>
@@ -2530,6 +2533,7 @@ function selectDietLang(lang) {
   }
   renderDietChips();
   renderDietChat();
+  updateDietLimitBadge();
   if (dpState.currentPlan) {
     renderWeeklyPlanView();
     if (dpState.applied) N('dp-log-today-btn').style.display = 'inline-block';
@@ -2711,6 +2715,67 @@ function logPlanDayToTracker() {
   notify(`📥 Added ${added} meals from ${day.day} to your Nutrition Log!`);
 }
 
+const DP_WEEKLY_LIMIT_KEY = 'bc_diet_chat_weekly_usage';
+const DP_WEEKLY_LIMIT = 2;
+const DP_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getDietWeeklyUsage() {
+  const now = Date.now();
+  let arr = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(DP_WEEKLY_LIMIT_KEY) || '[]');
+    if (Array.isArray(raw)) arr = raw;
+  } catch (_) { arr = []; }
+  const active = arr
+    .map(n => Number(n))
+    .filter(ts => Number.isFinite(ts) && ts > 0 && (now - ts) < DP_WEEK_MS && ts <= now + 60000)
+    .sort((a, b) => a - b);
+  if (active.length !== arr.length) {
+    try { localStorage.setItem(DP_WEEKLY_LIMIT_KEY, JSON.stringify(active)); } catch (_) {}
+  }
+  return active;
+}
+function recordDietWeeklyUsage(ts = Date.now()) {
+  const active = getDietWeeklyUsage();
+  active.push(ts);
+  try { localStorage.setItem(DP_WEEKLY_LIMIT_KEY, JSON.stringify(active.slice(-DP_WEEKLY_LIMIT))); } catch (_) {}
+  updateDietLimitBadge();
+}
+function getDietResetDate(usage) {
+  if (!usage || !usage.length) return '';
+  const resetMs = usage[0] + DP_WEEK_MS;
+  return new Date(resetMs).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+}
+function updateDietLimitBadge() {
+  const badge = N('dp-limit-badge');
+  if (!badge) return;
+  const usage = getDietWeeklyUsage();
+  const remaining = Math.max(0, DP_WEEKLY_LIMIT - usage.length);
+  if (remaining === 0) {
+    const resetStr = getDietResetDate(usage);
+    badge.textContent = `0/${DP_WEEKLY_LIMIT} left · resets ${resetStr}`;
+    badge.style.background = '#FFF3CD';
+    badge.style.color = '#8A5A00';
+  } else {
+    badge.textContent = `${remaining}/${DP_WEEKLY_LIMIT} left this week`;
+    badge.style.background = remaining === 1 ? 'rgba(244,167,66,.18)' : 'rgba(110,205,181,.2)';
+    badge.style.color = remaining === 1 ? '#8A5A00' : '#1F6B5E';
+  }
+}
+function isSimpleDietApproval(txt) {
+  return /^(ok|okay|yes|yep|yeah|sure|apply|done|haan|ha|han|theek hai|thik hai|ঠিক আছে|হ্যাঁ)[\s!.👍✅]*$/i.test(String(txt || '').trim());
+}
+function getDietLimitMsg(lang, resetStr) {
+  const when = resetStr || 'next week';
+  if (lang === 'bengali') {
+    return `⏳ আপনি এই সপ্তাহে আপনার ২/২টি ডায়েট ও বাজেট প্ল্যান পরিবর্তন ব্যবহার করে ফেলেছেন। অনুগ্রহ করে ${when}-এর পরে আবার চেষ্টা করুন।`;
+  }
+  if (lang === 'hinglish') {
+    return `⏳ Aapne is hafte ke 2/2 diet & budget plan changes use kar liye hain. Please ${when} ke baad dubara try karein.`;
+  }
+  return `⏳ You have used your 2/2 diet & budget plan changes for this week. Your limit resets on ${when}.`;
+}
+
 async function sendDietMessage() {
   const inp = N('dp-followup');
   const txt = inp.value.trim();
@@ -2718,6 +2783,16 @@ async function sendDietMessage() {
   inp.value = '';
   dpState.messages.push({ role: 'user', content: txt });
   renderDietChat();
+
+  const usage = getDietWeeklyUsage();
+  const isApproval = Boolean(dpState.currentPlan) && isSimpleDietApproval(txt);
+  if (usage.length >= DP_WEEKLY_LIMIT && !isApproval) {
+    const resetStr = getDietResetDate(usage);
+    dpState.messages.push({ role: 'assistant', content: getDietLimitMsg(dpState.lang || 'english', resetStr) });
+    renderDietChat();
+    updateDietLimitBadge();
+    return;
+  }
 
   const t = DIET_CHAT_I18N[dpState.lang || 'english'];
   const prevBudget = Number(dpState.currentPlan && (dpState.currentPlan.budgetPerDay || dpState.currentPlan.dailyBudget || dpState.currentPlan.budget)) || null;
@@ -2736,6 +2811,18 @@ async function sendDietMessage() {
       })
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+      const resetStr = data.resetAt
+        ? new Date(data.resetAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
+        : getDietResetDate(getDietWeeklyUsage());
+      const msg = data.limitReached
+        ? (data.error || getDietLimitMsg(dpState.lang || 'english', resetStr)) + (resetStr && !(data.error || '').includes(resetStr) ? ` (Resets ${resetStr})` : '')
+        : (data.error || 'Too many requests. Please try again shortly.');
+      dpState.messages.push({ role: 'assistant', content: `⏳ ${msg}` });
+      renderDietChat();
+      updateDietLimitBadge();
+      return;
+    }
     if (!res.ok) throw new Error(data.error || 'Failed to get response');
 
     if (data.reply) {
@@ -2743,6 +2830,7 @@ async function sendDietMessage() {
       renderDietChat();
     }
     if (data.weeklyPlan) {
+      recordDietWeeklyUsage();
       const nextBudget = Number(data.weeklyPlan.budgetPerDay || data.weeklyPlan.dailyBudget || data.weeklyPlan.budget) || null;
       const budgetChanged = budgetMentioned || (nextBudget !== null && nextBudget !== prevBudget);
       dpState.currentPlan = data.weeklyPlan;
